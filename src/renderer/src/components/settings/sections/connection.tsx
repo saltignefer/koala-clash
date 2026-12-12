@@ -10,6 +10,7 @@ import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-c
 import { useMixedPort } from '@renderer/hooks/use-mixed-port'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { platform } from '@renderer/utils/init'
+import { canEnableTun } from '@renderer/utils/connection'
 import {
   mihomoHotReloadConfig,
   openUWPTool,
@@ -94,6 +95,7 @@ const ConnectionSection: React.FC = () => {
   }
   // The proxy goes through the service while it runs the core, and only it can guard the setting
   const viaService = corePermissionMode === 'service'
+  const tunNeedsService = platform !== 'win32' && !viaService
   const { tun } = controledMihomoConfig || {}
   const { profileConfig } = useProfileConfig()
   // the port that applies: the subscription's own unless one is set in «Порты и доступ»
@@ -105,7 +107,12 @@ const ConnectionSection: React.FC = () => {
 
   const onTunChange = async (enable: boolean): Promise<void> => {
     try {
+      if (enable && !(await canEnableTun(appConfig))) {
+        toast.error(t('settings.core.serviceRequired'))
+        return
+      }
       await patchControledMihomoConfig({ tun: { enable } })
+      await mihomoHotReloadConfig()
       await refreshTray()
     } catch (e) {
       toast.error(`${e}`)
@@ -173,7 +180,7 @@ const ConnectionSection: React.FC = () => {
               value={mainSwitchMode}
               onChange={(v) => patchAppConfig({ mainSwitchMode: v })}
               options={[
-                { value: 'tun', label: t('settings.connection.tun') },
+                { value: 'tun', label: t('settings.connection.tun'), disabled: tunNeedsService },
                 { value: 'sysproxy', label: t('settings.connection.sysProxy') }
               ]}
             />
@@ -229,8 +236,17 @@ const ConnectionSection: React.FC = () => {
             title={t('settings.connection.tun')}
             description={t('settings.connection.tunHint')}
             checked={!!tun?.enable}
+            switchDisabled={tunNeedsService && !tun?.enable}
             onChange={onTunChange}
           >
+            {tunNeedsService && (
+              <Notice>
+                <Trans
+                  i18nKey="settings.connection.tunRequiresService"
+                  components={{ goto: <InlineLink section="core" rowId="perm-mode" /> }}
+                />
+              </Notice>
+            )}
             {platform === 'darwin' && (
               <SwitchRow
                 id="tun-dns"

@@ -2,6 +2,8 @@ import { controledMihomoConfigPath } from '../utils/dirs'
 import { writeFile } from 'fs/promises'
 import { stringifyYaml } from '../utils/yaml'
 import { generateProfile } from '../core/factory'
+import { getAppConfig } from './app'
+import { t } from '../utils/i18n'
 import { getControledMihomoConfig } from './mihomoStore'
 import { setPublicDNS, recoverDNS } from '../sys/dns'
 import { patchMihomoConfig, applyLogLevel } from '../core/mihomoApi'
@@ -40,6 +42,13 @@ export async function removeLegacyControledMihomoKeys(): Promise<void> {
 
 export async function patchControledMihomoConfig(patch: Partial<MihomoConfig>): Promise<void> {
   const controledMihomoConfig = await getControledMihomoConfig()
+  if (
+    patch.tun?.enable &&
+    process.platform !== 'win32' &&
+    (await getAppConfig()).corePermissionMode !== 'service'
+  ) {
+    throw new Error(t('tray.tunStartFailed'))
+  }
   const previousTunEnabled = controledMihomoConfig.tun?.enable ?? false
   const patchToMerge = JSON.parse(JSON.stringify(patch)) as Partial<MihomoConfig>
   deepMerge(controledMihomoConfig, patchToMerge)

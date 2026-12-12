@@ -24,7 +24,6 @@ let lastMixedPort: number | undefined
 
 const LOG_LEVELS: readonly LogLevel[] = ['silent', 'error', 'warning', 'info', 'debug']
 
-const STDOUT_PARSEABLE_LOG_LEVELS: readonly LogLevel[] = ['info', 'debug']
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -144,11 +143,11 @@ function processRulesWithOffset(ruleStrings: string[], currentRules: string[], i
       const rule = parts.slice(1).join(',')
 
       if (isAppend) {
-        // 后置规则的插入位置计算
+        // Append offsets count from the end of the list.
         const insertPosition = Math.max(0, rules.length - Math.min(offset, rules.length))
         rules.splice(insertPosition, 0, rule)
       } else {
-        // 前置规则的插入位置计算
+        // Prepend offsets count from the start.
         const insertPosition = Math.min(offset, rules.length)
         rules.splice(insertPosition, 0, rule)
       }
@@ -231,14 +230,12 @@ async function buildProfile(): Promise<{ logLevel: LogLevel }> {
     } | null
 
     if (ruleData && typeof ruleData === 'object') {
-      // 确保 rules 数组存在
       if (!currentProfile.rules) {
         currentProfile.rules = [] as unknown as []
       }
 
       let rules = [...currentProfile.rules] as unknown as string[]
 
-      // 处理前置规则
       if (ruleData.prepend?.length) {
         const { normalRules: prependRules, insertRules } = processRulesWithOffset(
           ruleData.prepend,
@@ -247,7 +244,6 @@ async function buildProfile(): Promise<{ logLevel: LogLevel }> {
         rules = [...prependRules, ...insertRules]
       }
 
-      // 处理后置规则
       if (ruleData.append?.length) {
         const { normalRules: appendRules, insertRules } = processRulesWithOffset(
           ruleData.append,
@@ -257,7 +253,6 @@ async function buildProfile(): Promise<{ logLevel: LogLevel }> {
         rules = [...insertRules, ...appendRules]
       }
 
-      // 处理删除规则
       if (ruleData.delete?.length) {
         const deleteSet = new Set(ruleData.delete)
         rules = rules.filter((rule) => {
@@ -324,10 +319,6 @@ async function buildProfile(): Promise<{ logLevel: LogLevel }> {
 }
 
 async function cleanProfile(profile: MihomoConfig): Promise<void> {
-  if (!STDOUT_PARSEABLE_LOG_LEVELS.includes(profile['log-level'])) {
-    profile['log-level'] = 'info'
-  }
-
   configureLanSettings(profile)
   cleanBooleanConfigs(profile)
   cleanNumberConfigs(profile)

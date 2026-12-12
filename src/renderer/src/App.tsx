@@ -1,10 +1,11 @@
 import { toast } from 'sonner'
+import { isDraftDirty, useRulesDraftStore } from '@renderer/store/rules-draft-store'
 import { useTheme } from 'next-themes'
 import React, { Suspense, useEffect, useRef, useState } from 'react'
 import { NavigateFunction, useLocation, useNavigate, useRoutes } from 'react-router-dom'
 import './i18n'
 import { useTranslation } from 'react-i18next'
-import routes, { preloadPages } from '@renderer/routes'
+import routes from '@renderer/routes'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import {
   applyTheme,
@@ -24,12 +25,14 @@ import UpdateBanner from '@renderer/components/updater/update-banner'
 import HwidLimitAlert from '@renderer/components/profiles/hwid-limit-alert'
 import CoreErrorAlert from '@renderer/components/mihomo/core-error-alert'
 import WindowControls from '@renderer/components/window-controls'
-import mapDark from '@renderer/assets/map_darktheme.svg'
-import mapLight from '@renderer/assets/map_lighttheme.svg'
+import mapDark from '@renderer/assets/map-dark.webp'
+import mapLight from '@renderer/assets/map-light.webp'
+import mapDarkSoft from '@renderer/assets/map-dark-soft.webp'
+import mapLightSoft from '@renderer/assets/map-light-soft.webp'
 import { attachConnectionsStore } from '@renderer/store/connections-store'
 import { attachTrafficStore } from '@renderer/store/traffic-store'
 import { attachLogsStore } from '@renderer/store/logs-store'
-import { attachUpdaterStore } from '@renderer/store/updater-store'
+import { attachUpdaterStore, useUpdaterStore } from '@renderer/store/updater-store'
 import { attachCoreLifecycleStore } from '@renderer/store/core-lifecycle-store'
 
 let navigate: NavigateFunction
@@ -37,16 +40,14 @@ let navigate: NavigateFunction
 const App: React.FC = () => {
   const { t } = useTranslation()
   const { appConfig } = useAppConfig()
-  const {
-    appTheme = 'system',
-    customTheme,
-    autoCheckUpdate
-  } = appConfig || {}
+  const { appTheme = 'system', customTheme, autoCheckUpdate } = appConfig || {}
   const { setTheme, systemTheme, resolvedTheme } = useTheme()
-  const mapBg = resolvedTheme === 'dark' ? mapDark : mapLight
   navigate = useNavigate()
   const location = useLocation()
   const isHome = location.pathname === '/' || location.pathname.includes('/home')
+  // The soft map is prefiltered so secondary pages don't blur a window-sized surface.
+  const mapBg =
+    resolvedTheme === 'dark' ? (isHome ? mapDark : mapDarkSoft) : isHome ? mapLight : mapLightSoft
   const page = useRoutes(routes)
   const { data: latest } = useSWR(
     autoCheckUpdate ? ['checkUpdate'] : undefined,
@@ -72,8 +73,6 @@ const App: React.FC = () => {
       detachCoreLifecycle()
     }
   }, [])
-
-  useEffect(() => preloadPages(), [])
 
   useEffect(() => {
     const tourShown = window.localStorage.getItem('tourShown')
@@ -117,9 +116,7 @@ const App: React.FC = () => {
     const handleShowQuitConfirm = (): void => {
       setShowQuitConfirm(true)
     }
-    const handleShowProfileInstallConfirm = (
-      data: { url: string; name?: string | null }
-    ): void => {
+    const handleShowProfileInstallConfirm = (data: { url: string; name?: string | null }): void => {
       profileInstallConfirmedRef.current = false
       setProfileInstallData(data)
       setShowProfileInstallConfirm(true)
@@ -134,6 +131,15 @@ const App: React.FC = () => {
     }
 
     const detach = [
+      onIpc('can-suspend', () => {
+        const busy =
+          isDraftDirty(useRulesDraftStore.getState().draft) ||
+          useUpdaterStore.getState().downloading ||
+          !!document.querySelector(
+            '[role="dialog"], [role="alertdialog"], input:focus, textarea:focus, [contenteditable="true"]:focus'
+          )
+        window.electron.ipcRenderer.send('can-suspend-result', !busy)
+      }),
       onIpc('show-quit-confirm', handleShowQuitConfirm),
       onIpc('show-profile-install-confirm', handleShowProfileInstallConfirm),
       onIpc('showError', handleShowError),
@@ -162,16 +168,12 @@ const App: React.FC = () => {
   return (
     <SidebarProvider
       defaultOpen={false}
-      className="relative w-full h-screen overflow-hidden"
-      style={{ backgroundColor: resolvedTheme === 'dark' ? '#080F16' : '#C5D4F1' }}
+      className="relative w-full h-screen overflow-hidden bg-center bg-cover"
+      style={{
+        backgroundColor: resolvedTheme === 'dark' ? '#080F16' : '#C5D4F1',
+        backgroundImage: `url("${mapBg}")`
+      }}
     >
-      <img
-        src={mapBg}
-        alt=""
-        className={`pointer-events-none absolute inset-0 opacity-65 w-full h-full object-cover z-0 transition-[filter] duration-500 ${
-          isHome ? '' : 'blur-3xl'
-        }`}
-      />
       {showQuitConfirm && (
         <ConfirmModal
           title={t('modal.confirmQuit')}

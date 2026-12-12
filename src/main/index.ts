@@ -3,7 +3,7 @@ import { registerIpcMainHandlers } from './utils/ipc'
 import { app, dialog, ipcMain, powerMonitor } from 'electron'
 import { getAppConfig, getAppConfigSync } from './config/app'
 import { patchControledMihomoConfig } from './config/controledMihomo'
-import { startCore, stopCore } from './core/manager'
+import { startCore, stopCore, quitFromStatus } from './core/manager'
 import { reportCoreError } from './core/status'
 import { triggerSysProxy } from './sys/sysproxy'
 import { createTray } from './resolve/tray'
@@ -256,6 +256,10 @@ app.whenReady().then(async () => {
   if (elevationDeclinedByArg && !appConfig.elevationDeclined) {
     await declineElevation()
   }
+  if (process.platform === 'darwin' && process.argv.includes('--koala-wake-quit')) {
+    await quitFromStatus()
+    return
+  }
   const { disableTray = false } = appConfig
   registerIpcMainHandlers()
   if (!(await prepareService())) {
@@ -297,6 +301,7 @@ app.whenReady().then(async () => {
   })()
 
   await createWindowPromise
+  if (process.argv.includes('--koala-wake')) await showMainWindow()
 
   const uiTasks: Promise<void>[] = [initShortcut()]
 

@@ -21,7 +21,7 @@ type PingDisplay = 'ping' | 'indicator'
 type TrayClickAction = 'menu' | 'window' | 'connect'
 
 interface AppConfig {
-  core: 'mihomo' | 'mihomo-alpha'
+  core: 'meow'
   corePermissionMode?: 'elevated' | 'service'
   // Set once 1.7.0 has moved Windows to the service, so a user can switch back for good
   serviceModeMigrated?: boolean
@@ -39,7 +39,7 @@ interface AppConfig {
   disableTray?: boolean
   autoLightweight?: boolean
   autoLightweightDelay?: number
-  autoLightweightMode?: 'core' | 'tray'
+  autoLightweightMode?: 'core' | 'tray' | 'status'
   diffWorkDir?: boolean
   // macOS: while TUN is on, the system DNS points to a public server, which TUN can intercept
   setSystemDns?: boolean

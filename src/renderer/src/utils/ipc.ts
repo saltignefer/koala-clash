@@ -107,18 +107,6 @@ export async function mihomoUnfixedProxy(group: string): Promise<ControllerProxi
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('mihomoUnfixedProxy', group))
 }
 
-export async function mihomoUpgradeGeo(): Promise<void> {
-  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('mihomoUpgradeGeo'))
-}
-
-export async function mihomoUpgradeUI(): Promise<void> {
-  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('mihomoUpgradeUI'))
-}
-
-export async function mihomoUpgrade(): Promise<void> {
-  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('mihomoUpgrade'))
-}
-
 export async function mihomoHotReloadConfig(): Promise<void> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('mihomoHotReloadConfig'))
 }
@@ -276,18 +264,6 @@ export async function triggerSysProxy(enable: boolean, onlyActiveDevice: boolean
   )
 }
 
-export async function manualGrantCorePermition(
-  cores?: ('mihomo' | 'mihomo-alpha')[]
-): Promise<void> {
-  return ipcErrorWrapper(
-    await window.electron.ipcRenderer.invoke('manualGrantCorePermition', cores)
-  )
-}
-
-export async function checkCorePermission(): Promise<{ mihomo: boolean; 'mihomo-alpha': boolean }> {
-  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('checkCorePermission'))
-}
-
 export async function checkElevateTask(): Promise<boolean> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('checkElevateTask'))
 }
@@ -306,10 +282,6 @@ export async function declineElevation(): Promise<void> {
 
 export async function deleteElevateTask(): Promise<void> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('deleteElevateTask'))
-}
-
-export async function revokeCorePermission(cores?: ('mihomo' | 'mihomo-alpha')[]): Promise<void> {
-  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('revokeCorePermission', cores))
 }
 
 export async function serviceStatus(): Promise<
@@ -348,14 +320,6 @@ export async function stopService(): Promise<void> {
 
 export async function isPortable(): Promise<boolean> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('isPortable'))
-}
-
-export async function installedCores(): Promise<AppConfig['core'][]> {
-  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('installedCores'))
-}
-
-export async function downloadAlphaCore(): Promise<void> {
-  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('downloadAlphaCore'))
 }
 
 export async function getFilePath(ext: string[]): Promise<string[] | undefined> {

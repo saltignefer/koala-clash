@@ -38,9 +38,9 @@ vi.mock('../src/main/utils/dirs', () => ({
 }))
 vi.mock('../src/main/config/app', () => ({ getAppConfig: async () => ({}), patchAppConfig }))
 vi.mock('../src/main/config/controledMihomo', () => ({}))
-vi.mock('../src/main/core/manager', () => ({ waitForCoreStart: vi.fn(), testConfigFile: vi.fn() }))
+vi.mock('../src/main/core/manager', () => ({ waitForCoreStart: vi.fn(), testConfigFile: vi.fn(), mihomoHotReloadConfig: reload }))
 vi.mock('../src/main/core/runtimeConfig', () => ({ getRuntimeConfig: vi.fn() }))
-vi.mock('../src/main/core/mihomoApi', () => ({ mihomoHotReloadConfig: reload }))
+vi.mock('../src/main/core/mihomoApi', () => ({ isConfigRejection: () => false }))
 vi.mock('../src/main/utils/userAgent', () => ({ getUserAgent: vi.fn() }))
 vi.mock('../src/main/utils/deviceInfo', () => ({
   getHWID: vi.fn(),

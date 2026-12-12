@@ -1,4 +1,4 @@
-// Exercise the packaged preload and renderer without starting Mihomo or changing system settings.
+// Exercise the packaged preload and renderer without starting a network engine or changing system settings.
 const { app, BrowserWindow, ipcMain, contentTracing } = require('electron')
 const path = require('node:path')
 app.setPath('userData', process.env.KOALA_TEST_DIR)
@@ -14,6 +14,17 @@ const responses = {
   getSkippedRules: { rules: [] },
   mihomoGroups: [],
   getVersion: '1.7.1',
+  mihomoVersion: { version: 'v' + require('../../src/shared/meow.json').version, meta: true },
+  getEffectiveLogLevel: { value: 'info', fromProfile: false },
+  isPortable: false,
+  serviceStatus: 'not-installed',
+  testServiceConnection: false,
+  getAutoRun: false,
+  checkAutoRun: false,
+  checkElevateTask: false,
+  getInterfaces: [],
+  getThemes: [],
+  getIcon: null,
   getRuntimeConfigStr: 'mode: rule\nlog-level: info\n',
   getCurrentProfileStr: 'mode: direct\n',
   getRawProfileStr: 'mode: direct\n',
@@ -67,5 +78,7 @@ app.whenReady().then(async () => {
     height: 760,
     webPreferences: { preload: path.resolve('out/preload/index.js'), sandbox: false }
   })
+  ipcMain.handle('windowClose', () => win.close())
+  win.on('closed', () => app.quit())
   await win.loadFile(path.resolve('out/renderer/index.html'))
 })

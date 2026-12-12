@@ -13,9 +13,6 @@ import {
   mihomoUnfixedProxy,
   mihomoUpdateProxyProviders,
   mihomoUpdateRuleProviders,
-  mihomoUpgradeUI,
-  mihomoUpgradeGeo,
-  mihomoHotReloadConfig,
   mihomoApplyLogLevel,
   mihomoVersion,
   mihomoConfig,
@@ -49,17 +46,12 @@ import {
   convertMrsRuleset
 } from '../config'
 import {
-  manualGrantCorePermition,
   waitForGroupsReady,
+  mihomoHotReloadConfig,
   quitWithoutCore,
   restartCore,
   startNetworkDetection,
   stopNetworkDetection,
-  revokeCorePermission,
-  checkCorePermission,
-  upgradeCore,
-  downloadAlpha,
-  listInstalledCores
 } from '../core/manager'
 import { getCoreState } from '../core/status'
 import { triggerSysProxy } from '../sys/sysproxy'
@@ -168,9 +160,6 @@ export function registerIpcMainHandlers(): void {
     ipcErrorWrapper(mihomoChangeProxy)(group, proxy)
   )
   ipcMain.handle('mihomoUnfixedProxy', (_e, group) => ipcErrorWrapper(mihomoUnfixedProxy)(group))
-  ipcMain.handle('mihomoUpgradeGeo', ipcErrorWrapper(mihomoUpgradeGeo))
-  ipcMain.handle('mihomoUpgradeUI', ipcErrorWrapper(mihomoUpgradeUI))
-  ipcMain.handle('mihomoUpgrade', ipcErrorWrapper(upgradeCore))
   ipcMain.handle('mihomoHotReloadConfig', ipcErrorWrapper(mihomoHotReloadConfig))
   ipcMain.handle('mihomoApplyLogLevel', ipcErrorWrapper(mihomoApplyLogLevel))
   ipcMain.handle('mihomoProxyDelay', (_e, proxy, url, provider) =>
@@ -220,13 +209,6 @@ export function registerIpcMainHandlers(): void {
   ipcMain.handle('triggerSysProxy', (_e, enable, onlyActiveDevice) =>
     ipcErrorWrapper(triggerSysProxy)(enable, onlyActiveDevice)
   )
-  ipcMain.handle('manualGrantCorePermition', (_e, cores?: ('mihomo' | 'mihomo-alpha')[]) =>
-    ipcErrorWrapper(manualGrantCorePermition)(cores)
-  )
-  ipcMain.handle('checkCorePermission', () => ipcErrorWrapper(checkCorePermission)())
-  ipcMain.handle('revokeCorePermission', (_e, cores?: ('mihomo' | 'mihomo-alpha')[]) =>
-    ipcErrorWrapper(revokeCorePermission)(cores)
-  )
   ipcMain.handle('checkElevateTask', () => ipcErrorWrapper(checkElevateTask)())
   ipcMain.handle('deleteElevateTask', () => ipcErrorWrapper(deleteElevateTask)())
   ipcMain.handle('serviceStatus', () => ipcErrorWrapper(serviceStatus)())
@@ -237,8 +219,6 @@ export function registerIpcMainHandlers(): void {
   ipcMain.handle('startService', () => ipcErrorWrapper(startService)())
   ipcMain.handle('restartService', () => ipcErrorWrapper(restartService)())
   ipcMain.handle('stopService', () => ipcErrorWrapper(stopService)())
-  ipcMain.handle('installedCores', ipcErrorWrapper(listInstalledCores))
-  ipcMain.handle('downloadAlphaCore', () => ipcErrorWrapper(downloadAlpha)())
   ipcMain.handle('getFilePath', (_e, ext) => getFilePath(ext))
   ipcMain.handle('readTextFile', (_e, filePath) => ipcErrorWrapper(readTextFile)(filePath))
   ipcMain.handle('getRuntimeConfigStr', ipcErrorWrapper(getRuntimeConfigStr))

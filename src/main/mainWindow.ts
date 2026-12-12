@@ -6,14 +6,16 @@ import { join } from 'path'
 import icon from '../../build/icon.png?asset'
 import { getAppConfig } from './config/app'
 import { addProfileItem } from './config/profile'
-import { quitWithoutCore, stopCore } from './core/manager'
+import { quitWithoutCore, stopCore, parkForStatus } from './core/manager'
 import { setMihomoConnectionsWanted } from './core/mihomoApi'
 import { createApplicationMenu } from './resolve/menu'
 import { triggerSysProxy } from './sys/sysproxy'
 import { debounce } from './utils/debounce'
 import { logPath } from './utils/dirs'
 import { decodeHeaderText } from './utils/headers'
-import { t } from './utils/i18n'
+import { t, getLanguage } from './utils/i18n'
+import { canUseStatus, startStatusHelper } from './statusHelper'
+import { getProfileConfig } from './config/profileStore'
 import { loadWithRecovery } from './utils/windowRecovery'
 import { mainWindow, setMainWindow, setNotQuitDialog, showError } from './windowState'
 
@@ -41,6 +43,25 @@ export function queueDeepLink(url: string): void {
   pendingDeepLink = url
 }
 
+// A hidden editor may still contain unsaved work. Silence or a renderer crash
+// means we keep its window, rather than guessing whether it is safe to discard.
+function canSuspend(win: BrowserWindow): Promise<boolean> {
+  return new Promise((resolve) => {
+    const channel = 'can-suspend-result'
+    const finish = (allowed: boolean): void => {
+      clearTimeout(timer)
+      ipcMain.off(channel, receive)
+      resolve(allowed)
+    }
+    const receive = (event: Electron.IpcMainEvent, allowed: boolean): void => {
+      if (event.sender === win.webContents) finish(allowed === true)
+    }
+    const timer = setTimeout(() => finish(false), 1500)
+    ipcMain.on(channel, receive)
+    win.webContents.send('can-suspend')
+  })
+}
+
 async function scheduleLightweightMode(win: BrowserWindow): Promise<void> {
   const {
     autoLightweight = false,
@@ -57,7 +78,23 @@ async function scheduleLightweightMode(win: BrowserWindow): Promise<void> {
     if (win !== mainWindow || win.isDestroyed() || win.isVisible()) return
     if (autoLightweightMode === 'core') {
       await quitWithoutCore()
-    } else if (autoLightweightMode === 'tray') {
+    } else {
+      if (autoLightweightMode === 'status') {
+        const hidden = (): boolean => win === mainWindow && !win.isDestroyed() && !win.isVisible()
+        if (!(await canSuspend(win)) || !hidden()) return
+        const config = await getAppConfig()
+        if (canUseStatus(config, await getProfileConfig()) && hidden()) {
+          const helper = await startStatusHelper(getLanguage())
+          if (helper) {
+            if (hidden() && (await parkForStatus(hidden).catch(() => false))) {
+              app.exit()
+              return
+            }
+            helper.cancel()
+          }
+        }
+        if (!hidden()) return
+      }
       win.destroy()
       if (process.platform === 'darwin' && app.dock) {
         app.dock.hide()
@@ -65,7 +102,11 @@ async function scheduleLightweightMode(win: BrowserWindow): Promise<void> {
     }
   }
 
-  quitTimeout = setTimeout(enterLightweightMode, autoLightweightDelay * 1000)
+  const delay =
+    autoLightweightMode === 'status' ? Math.max(5, autoLightweightDelay) : autoLightweightDelay
+  quitTimeout = setTimeout(() => {
+    void enterLightweightMode().catch(() => logWindowEvent('Could not enter lightweight mode'))
+  }, delay * 1000)
 }
 
 export function showWindow(): number {

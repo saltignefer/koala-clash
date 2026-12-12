@@ -31,9 +31,8 @@ import {
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, screen, Tray } from 'electron'
 import { release } from 'os'
 import { triggerSysProxy } from '../sys/sysproxy'
-import { quitWithoutCore } from '../core/manager'
+import { quitWithoutCore, mihomoHotReloadConfig } from '../core/manager'
 import { getCoreState } from '../core/status'
-import { mihomoHotReloadConfig } from '../core/mihomoApi'
 import { getMixedPort } from '../core/factory'
 import { is } from '@electron-toolkit/utils'
 import { join } from 'path'
@@ -343,8 +342,7 @@ export const buildContextMenu = async (): Promise<Menu> => {
       })
       groupsMenu.unshift({ type: 'separator' })
     } catch (e) {
-      // ignore
-      // 避免出错时无法创建托盘菜单
+      // The rest of the tray menu remains available if loading groups fails.
     }
   }
   const { current, items = [] } = await getProfileConfig()
@@ -514,7 +512,7 @@ if (process.platform === 'linux') {
 
 async function updateTrayMenu(): Promise<void> {
   const menu = await buildContextMenu()
-  tray?.popUpContextMenu(menu) // 弹出菜单
+  tray?.popUpContextMenu(menu)
   if (process.platform === 'linux') {
     tray?.setContextMenu(menu)
   }

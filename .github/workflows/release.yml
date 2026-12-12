@@ -61,7 +61,7 @@ jobs:
           bun-version-file: package.json
       - name: Install Dependencies and Updater
         run: |
-          SKIP_PREPARE=1 bun install --frozen-lockfile
+          bun install --frozen-lockfile --ignore-scripts
           bun run updater
 
       # Called from Build: artifacts of this run. Dispatched by hand: artifacts of run_id.

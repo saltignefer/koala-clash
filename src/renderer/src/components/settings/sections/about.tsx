@@ -16,6 +16,7 @@ import { version } from '@renderer/utils/init'
 import { cancelUpdate, checkUpdate, mihomoVersion, resetAppConfig } from '@renderer/utils/ipc'
 import logo from '@renderer/assets/logo.png'
 import { Group, Row, Section } from '../ui'
+import meow from '../../../../../shared/meow.json'
 
 const AboutSection: React.FC = () => {
   const { t } = useTranslation()
@@ -73,7 +74,7 @@ const AboutSection: React.FC = () => {
             <div className="text-[13px] text-muted-foreground tabular-nums select-text">
               {t('settings.about.versions', {
                 app: version,
-                core: coreVersion?.version?.replace(/^v/, '') ?? '…'
+                core: coreVersion?.version?.replace(/^v/, '') || meow.version
               })}
             </div>
             <div aria-live="polite" className="mt-0.5 h-4 text-xs text-muted-foreground">
@@ -105,7 +106,7 @@ const AboutSection: React.FC = () => {
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => window.open('https://github.com/coolcoala/koala-clash')}
+            onClick={() => window.open('https://github.com/saltignefer/koala-clash')}
           >
             <ExternalLink />
             GitHub

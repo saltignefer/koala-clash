@@ -100,7 +100,7 @@ jobs:
             sed -i 's/^arch=.*/arch=("x86_64" "aarch64")/' PKGBUILD
             # Restore the aarch64 lines if an earlier x86_64-only release stripped them
             if ! grep -q '^source_aarch64=' PKGBUILD; then
-              sed -i '/^sha256sums_x86_64=/a source_aarch64=("${pkgname}-${pkgver}_arm64.deb::${url}/releases/download/${pkgver}/Koala.Clash_arm64.deb")' PKGBUILD
+              sed -i "/^sha256sums_x86_64=/a source_aarch64=(\"\${pkgname}-\${pkgver}_arm64.deb::\${url}/releases/download/\${pkgver}/Koala.Clash_arm64.deb\")" PKGBUILD
             fi
             if grep -q '^sha256sums_aarch64=' PKGBUILD; then
               sed -i "s|^sha256sums_aarch64=.*|sha256sums_aarch64=('${SHA_ARM}')|" PKGBUILD
@@ -115,16 +115,10 @@ jobs:
 
           # The package repacks the .deb without its maintainer scripts, so package() and the
           # scriptlet do their work. Written on every publish to match what the release ships.
-          # package() sets the setuid bit postinst would, on the alpha core only if the build opted
-          # into it: makepkg runs it under bash -e, and a chmod of a missing file fails the install
           cat > /tmp/aur-package-fn << 'PKGEOF'
           package() {
               cd "$srcdir"
               cp -R usr opt "$pkgdir"
-              chmod +sx "$pkgdir/opt/Koala.Clash/resources/sidecar/mihomo"
-              if [ -f "$pkgdir/opt/Koala.Clash/resources/sidecar/mihomo-alpha" ]; then
-                  chmod +sx "$pkgdir/opt/Koala.Clash/resources/sidecar/mihomo-alpha"
-              fi
           }
           PKGEOF
           awk -v fn=/tmp/aur-package-fn '

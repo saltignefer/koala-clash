@@ -6,7 +6,6 @@ import JsonWorker from 'monaco-editor/language/json/json.worker?worker'
 import TypeScriptWorker from 'monaco-editor/language/typescript/ts.worker?worker'
 import YamlWorker from 'monaco-yaml/yaml.worker?worker'
 import { configureMonacoYaml, type MonacoYaml, type MonacoYamlOptions } from 'monaco-yaml'
-import metaSchemaCn from '@renderer/assets/schemas/meta-json-scheme-cn.json'
 import metaSchemaEn from '@renderer/assets/schemas/meta-json-scheme-en.json'
 import metaSchemaRu from '@renderer/assets/schemas/meta-json-scheme-ru.json'
 import pac from 'types-pac/pac.d.ts?raw'
@@ -47,20 +46,15 @@ interface Props {
   onChange?: (value: string) => void
 }
 
-type SchemaLocale = 'cn' | 'en' | 'ru'
+type SchemaLocale = 'en' | 'ru'
 
 const SCHEMA_BY_LOCALE: Record<SchemaLocale, unknown> = {
-  cn: metaSchemaCn,
   en: metaSchemaEn,
   ru: metaSchemaRu
 }
 
-const resolveSchemaLocale = (lng: string | undefined): SchemaLocale => {
-  if (!lng) return 'en'
-  if (lng.startsWith('zh')) return 'cn'
-  if (lng.startsWith('ru')) return 'ru'
-  return 'en'
-}
+const resolveSchemaLocale = (lng: string | undefined): SchemaLocale =>
+  lng === 'ru-RU' ? 'ru' : 'en'
 
 let pacExtraLibConfigured = false
 let configuredLocale: SchemaLocale | null = null

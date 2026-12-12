@@ -1,11 +1,9 @@
 import fs from 'fs'
-import AdmZip from 'adm-zip'
+import { buildStatus } from './build-status.mjs'
+import { prepareMeow } from './meow.mjs'
 import path from 'path'
-import zlib from 'zlib'
-import { execSync } from 'child_process'
 
 const cwd = process.cwd()
-const TEMP_DIR = path.join(cwd, 'node_modules/.temp')
 let arch = process.arch
 const platform = process.platform
 if (process.argv.slice(2).length !== 0) {
@@ -15,187 +13,6 @@ if (process.argv.slice(2).length !== 0) {
 if (process.env.SKIP_PREPARE === '1') {
   console.log('Skipping prepare script...')
   process.exit(0)
-}
-
-// The alpha core ships only when a build opts in with MIHOMO_ALPHA=1
-const WITH_ALPHA = process.env.MIHOMO_ALPHA === '1'
-
-/* ======= mihomo alpha======= */
-const MIHOMO_ALPHA_VERSION_URL =
-  'https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/version.txt'
-const MIHOMO_ALPHA_URL_PREFIX = `https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha`
-let MIHOMO_ALPHA_VERSION
-
-const MIHOMO_ALPHA_MAP = {
-  'win32-x64': 'mihomo-windows-amd64-v1',
-  'win32-ia32': 'mihomo-windows-386',
-  'win32-arm64': 'mihomo-windows-arm64',
-  'darwin-x64': 'mihomo-darwin-amd64-v1',
-  'darwin-arm64': 'mihomo-darwin-arm64',
-  'linux-x64': 'mihomo-linux-amd64-v1',
-  'linux-arm64': 'mihomo-linux-arm64'
-}
-
-// Fetch the latest alpha release version from the version.txt file
-async function getLatestAlphaVersion() {
-  try {
-    const response = await fetchOk(MIHOMO_ALPHA_VERSION_URL, {
-      method: 'GET'
-    })
-    let v = await response.text()
-    MIHOMO_ALPHA_VERSION = v.trim() // Trim to remove extra whitespaces
-    console.log(`Latest alpha version: ${MIHOMO_ALPHA_VERSION}`)
-  } catch (error) {
-    console.error('Error fetching latest alpha version:', error.message)
-    process.exit(1)
-  }
-}
-
-/* ======= mihomo release ======= */
-const MIHOMO_VERSION_URL =
-  'https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt'
-const MIHOMO_URL_PREFIX = `https://github.com/MetaCubeX/mihomo/releases/download`
-let MIHOMO_VERSION
-
-const MIHOMO_MAP = {
-  'win32-x64': 'mihomo-windows-amd64-v1',
-  'win32-ia32': 'mihomo-windows-386',
-  'win32-arm64': 'mihomo-windows-arm64',
-  'darwin-x64': 'mihomo-darwin-amd64-v1',
-  'darwin-arm64': 'mihomo-darwin-arm64',
-  'linux-x64': 'mihomo-linux-amd64-v1',
-  'linux-arm64': 'mihomo-linux-arm64'
-}
-
-// Fetch the latest release version from the version.txt file
-async function getLatestReleaseVersion() {
-  try {
-    const response = await fetchOk(MIHOMO_VERSION_URL, {
-      method: 'GET'
-    })
-    let v = await response.text()
-    MIHOMO_VERSION = v.trim() // Trim to remove extra whitespaces
-    console.log(`Latest release version: ${MIHOMO_VERSION}`)
-  } catch (error) {
-    console.error('Error fetching latest release version:', error.message)
-    process.exit(1)
-  }
-}
-
-/*
- * check available
- */
-if (!MIHOMO_MAP[`${platform}-${arch}`]) {
-  throw new Error(`unsupported platform "${platform}-${arch}"`)
-}
-
-if (WITH_ALPHA && !MIHOMO_ALPHA_MAP[`${platform}-${arch}`]) {
-  throw new Error(`unsupported platform "${platform}-${arch}"`)
-}
-
-// extraResources packs extra/ wholesale, so an alpha binary left by an earlier run would ship too
-if (!WITH_ALPHA) {
-  const alphaFile = `mihomo-alpha${platform === 'win32' ? '.exe' : ''}`
-  fs.rmSync(path.join(cwd, 'extra', 'sidecar', alphaFile), { force: true })
-}
-// mihomo reads country.mmdb ahead of geoip.metadb, so the latter is no longer shipped
-fs.rmSync(path.join(cwd, 'extra', 'files', 'geoip.metadb'), { force: true })
-
-/**
- * core info
- */
-function MihomoAlpha() {
-  const name = MIHOMO_ALPHA_MAP[`${platform}-${arch}`]
-  const isWin = platform === 'win32'
-  const urlExt = isWin ? 'zip' : 'gz'
-  const downloadURL = `${MIHOMO_ALPHA_URL_PREFIX}/${name}-${MIHOMO_ALPHA_VERSION}.${urlExt}`
-  const exeFile = `${name}${isWin ? '.exe' : ''}`
-  const zipFile = `${name}-${MIHOMO_ALPHA_VERSION}.${urlExt}`
-
-  return {
-    name: 'mihomo-alpha',
-    targetFile: `mihomo-alpha${isWin ? '.exe' : ''}`,
-    exeFile,
-    zipFile,
-    downloadURL
-  }
-}
-
-function mihomo() {
-  const name = MIHOMO_MAP[`${platform}-${arch}`]
-  const isWin = platform === 'win32'
-  const urlExt = isWin ? 'zip' : 'gz'
-  const downloadURL = `${MIHOMO_URL_PREFIX}/${MIHOMO_VERSION}/${name}-${MIHOMO_VERSION}.${urlExt}`
-  const exeFile = `${name}${isWin ? '.exe' : ''}`
-  const zipFile = `${name}-${MIHOMO_VERSION}.${urlExt}`
-
-  return {
-    name: 'mihomo',
-    targetFile: `mihomo${isWin ? '.exe' : ''}`,
-    exeFile,
-    zipFile,
-    downloadURL
-  }
-}
-/**
- * download sidecar and rename
- */
-async function resolveSidecar(binInfo) {
-  const { name, targetFile, zipFile, exeFile, downloadURL } = binInfo
-
-  const sidecarDir = path.join(cwd, 'extra', 'sidecar')
-  const sidecarPath = path.join(sidecarDir, targetFile)
-
-  fs.mkdirSync(sidecarDir, { recursive: true })
-  if (fs.existsSync(sidecarPath)) {
-    fs.rmSync(sidecarPath)
-  }
-  const tempDir = path.join(TEMP_DIR, name)
-  const tempZip = path.join(tempDir, zipFile)
-  const tempExe = path.join(tempDir, exeFile)
-
-  fs.mkdirSync(tempDir, { recursive: true })
-  try {
-    if (!fs.existsSync(tempZip)) {
-      await downloadFile(downloadURL, tempZip)
-    }
-
-    if (zipFile.endsWith('.zip')) {
-      const zip = new AdmZip(tempZip)
-      zip.getEntries().forEach((entry) => {
-        console.log(`[DEBUG]: "${name}" entry name`, entry.entryName)
-      })
-      zip.extractAllTo(tempDir, true)
-      fs.renameSync(tempExe, sidecarPath)
-      console.log(`[INFO]: "${name}" unzip finished`)
-    } else {
-      // gz
-      const readStream = fs.createReadStream(tempZip)
-      const writeStream = fs.createWriteStream(sidecarPath)
-      await new Promise((resolve, reject) => {
-        const onError = (error) => {
-          console.error(`[ERROR]: "${name}" gz failed:`, error.message)
-          reject(error)
-        }
-        readStream
-          .pipe(zlib.createGunzip().on('error', onError))
-          .pipe(writeStream)
-          .on('finish', () => {
-            console.log(`[INFO]: "${name}" gunzip finished`)
-            execSync(`chmod 755 ${sidecarPath}`)
-            console.log(`[INFO]: "${name}" chmod binary finished`)
-            resolve()
-          })
-          .on('error', onError)
-      })
-    }
-  } catch (err) {
-    // a failed download leaves no sidecar, and a throw here would hide the real error
-    fs.rmSync(sidecarPath, { force: true })
-    throw err
-  } finally {
-    fs.rmSync(tempDir, { recursive: true })
-  }
 }
 
 /**
@@ -215,7 +32,7 @@ async function resolveResource(binInfo) {
   await downloadFile(downloadURL, targetPath)
 
   if (needExecutable && platform !== 'win32') {
-    execSync(`chmod 755 ${targetPath}`)
+    fs.chmodSync(targetPath, 0o755)
     console.log(`[INFO]: ${file} chmod finished`)
   }
 
@@ -257,11 +74,6 @@ const resolveGeosite = () =>
     file: 'geosite.dat',
     downloadURL: `https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat`
   })
-const resolveGeoIP = () =>
-  resolveResource({
-    file: 'geoip.dat',
-    downloadURL: `https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat`
-  })
 const resolveASN = () =>
   resolveResource({
     file: 'ASN.mmdb',
@@ -272,31 +84,12 @@ const resolveEnableLoopback = () =>
     file: 'enableLoopback.exe',
     downloadURL: `https://github.com/Kuingsmile/uwp-tool/releases/download/latest/enableLoopback.exe`
   })
-// Koala Clash's fork of sparkle-service, its latest release: never the rolling pre-release tag,
-// upstream's changed the auth while the client stayed behind (#105)
-const SERVICE_REPO = 'coolcoala/sparkle-service'
-const resolveService = () => {
-  const map = {
-    'win32-x64': 'koala-clash-service-windows-amd64-v1',
-    'win32-ia32': 'koala-clash-service-windows-386',
-    'win32-arm64': 'koala-clash-service-windows-arm64',
-    'darwin-x64': 'koala-clash-service-darwin-amd64-v1',
-    'darwin-arm64': 'koala-clash-service-darwin-arm64',
-    'linux-x64': 'koala-clash-service-linux-amd64-v1',
-    'linux-arm64': 'koala-clash-service-linux-arm64'
-  }
-  if (!map[`${platform}-${arch}`]) {
-    throw new Error(`unsupported platform "${platform}-${arch}"`)
-  }
-  const base = map[`${platform}-${arch}`]
-  const ext = platform === 'win32' ? '.exe' : ''
-
-  return resolveResource({
-    file: `koala-clash-service${ext}`,
-    downloadURL: `https://github.com/${SERVICE_REPO}/releases/latest/download/${base}${ext}`,
-    needExecutable: true
-  })
+async function resolveService() {
+  const { buildService } = await import('./build-service.mjs')
+  const file = platform === 'win32' ? 'koala-clash-service.exe' : 'koala-clash-service'
+  await buildService(platform, arch, path.join(cwd, 'extra', 'files', file))
 }
+
 const resolveRunner = () =>
   resolveResource({
     file: 'koala-clash-run.exe',
@@ -325,21 +118,18 @@ const resolveFont = async () => {
   console.log(`[INFO]: twemoji.woff2 finished`)
 }
 
+// Meow uses the MMDB for GEOIP. Drop obsolete build artifacts only, never user data.
+fs.rmSync(path.join(cwd, 'extra', 'files', 'geoip.dat'), { force: true })
+
 const tasks = [
   {
-    name: 'mihomo-alpha',
-    func: () => getLatestAlphaVersion().then(() => resolveSidecar(MihomoAlpha())),
-    retry: 5,
-    alphaOnly: true
+    name: 'mac-status',
+    func: () => buildStatus(platform, arch, path.join(cwd, 'extra', 'files', 'koala-status')),
+    retry: 1
   },
-  {
-    name: 'mihomo',
-    func: () => getLatestReleaseVersion().then(() => resolveSidecar(mihomo())),
-    retry: 5
-  },
+  { name: 'meow', func: () => prepareMeow(platform, arch), retry: 3 },
   { name: 'mmdb', func: resolveMmdb, retry: 5 },
   { name: 'geosite', func: resolveGeosite, retry: 5 },
-  { name: 'geoip', func: resolveGeoIP, retry: 5 },
   { name: 'asn', func: resolveASN, retry: 5 },
   {
     name: 'font',
@@ -355,7 +145,7 @@ const tasks = [
   {
     name: 'service',
     func: resolveService,
-    retry: 5
+    retry: 1
   },
   {
     name: 'runner',
@@ -377,7 +167,6 @@ async function runTask() {
   if (task.winOnly && platform !== 'win32') return runTask()
   if (task.linuxOnly && platform !== 'linux') return runTask()
   if (task.unixOnly && platform === 'win32') return runTask()
-  if (task.alphaOnly && !WITH_ALPHA) return runTask()
 
   for (let i = 0; i < task.retry; i++) {
     try {
@@ -391,5 +180,4 @@ async function runTask() {
   return runTask()
 }
 
-runTask()
-runTask()
+await Promise.all([runTask(), runTask()])

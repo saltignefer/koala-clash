@@ -62,9 +62,12 @@ export function createSignedServiceAxios(baseURL = 'http://localhost'): AxiosIns
   return instance
 }
 
-export function createServiceWebSocket(pathWithQuery: string): WebSocket {
+export function createServiceWebSocket(
+  pathWithQuery: string,
+  headers: Record<string, string> = {}
+): WebSocket {
   return new WebSocket(`ws+unix:${serviceIpcPath()}:${pathWithQuery}`, {
-    headers: serviceAuthHeaders('GET', pathWithQuery)
+    headers: { ...headers, ...serviceAuthHeaders('GET', pathWithQuery) }
   })
 }
 
@@ -138,10 +141,9 @@ export const getCoreStatus = async (): Promise<Record<string, unknown>> => {
   return await instance.get('/core')
 }
 
-export type ServiceCore = 'mihomo' | 'mihomo-alpha'
+export type ServiceCore = 'meow'
 
-// What the service needs to run the core. It finds the binary by name, adds the controller and its
-// own post-up hook, and writes the core's output to its own log directory.
+// The service locates the bundled Meow and supplies the private controller endpoint.
 export interface ServiceCoreLaunchProfile {
   core: ServiceCore
   args: string[]
@@ -161,24 +163,6 @@ export const startCore = async (
 export const stopCore = async (): Promise<Record<string, unknown>> => {
   const instance = getServiceAxios()
   return await instance.post('/core/stop')
-}
-
-// Cores the service can run: bundled with the app, or downloaded by the service
-export const getInstalledCores = async (): Promise<
-  Partial<Record<ServiceCore, { version: string; source: 'bundled' | 'downloaded' }>>
-> => {
-  const instance = getServiceAxios()
-  return await instance.get('/core/installed')
-}
-
-// The service fetches the newest release of the core into its own directory; the next start of
-// the core uses it. proxyPort is the core's mixed port, to reach GitHub through.
-export const updateCore = async (
-  core: ServiceCore,
-  proxyPort: number
-): Promise<{ core: ServiceCore; version: string; updated: boolean }> => {
-  const instance = getServiceAxios()
-  return await instance.post('/core/update', { core, proxy_port: proxyPort }, { timeout: 600000 })
 }
 
 // The service runs the installer the app downloaded, once its SHA-256 matches the latest

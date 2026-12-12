@@ -10,9 +10,9 @@ import {
 } from '../utils/dirs'
 import { mkdir, readFile, rm, writeFile } from 'fs/promises'
 import { randomUUID } from 'crypto'
-import { restartCore, testConfigFile, waitForCoreStart } from '../core/manager'
+import { restartCore, testConfigFile, waitForCoreStart, mihomoHotReloadConfig } from '../core/manager'
 import { getRuntimeConfig } from '../core/runtimeConfig'
-import { isConfigRejection, mihomoHotReloadConfig } from '../core/mihomoApi'
+import { isConfigRejection } from '../core/mihomoApi'
 import { CoreError, getCoreState } from '../core/status'
 import { getAppConfig, patchAppConfig } from './app'
 import { getControledMihomoConfig, patchControledMihomoConfig } from './controledMihomo'
@@ -757,8 +757,7 @@ export async function setFileStr(path: string, content: string): Promise<void> {
 }
 
 export async function getRuleStr(id: string): Promise<string> {
-  // 规则文件不存在属于正常情况（尚未添加自定义规则），不应作为错误抛出，
-  // 否则渲染层无法区分「没有规则」和「读取失败」
+  // Missing files mean no custom rules. Other read failures must reach the renderer.
   if (!existsSync(rulePath(id))) {
     return ''
   }
@@ -770,15 +769,14 @@ export async function setRuleStr(id: string, str: string): Promise<void> {
 }
 
 export async function convertMrsRuleset(filePath: string, behavior: string): Promise<string> {
-  const { exec } = await import('child_process')
+  const { execFile } = await import('child_process')
   const { promisify } = await import('util')
-  const execAsync = promisify(exec)
+  const execAsync = promisify(execFile)
   const { tmpdir } = await import('os')
   const { randomBytes } = await import('crypto')
   const { unlink } = await import('fs/promises')
 
-  const { core = 'mihomo' } = await getAppConfig()
-  const corePath = mihomoCorePath(core)
+  const corePath = mihomoCorePath()
   const { diffWorkDir = false } = await getAppConfig()
   const { current } = await getProfileConfig()
   let fullPath: string
@@ -792,9 +790,8 @@ export async function convertMrsRuleset(filePath: string, behavior: string): Pro
   const tempFilePath = join(tmpdir(), tempFileName)
 
   try {
-    // 使用 mihomo convert-ruleset 命令转换 MRS 文件为 text 格式
-    // 命令格式: mihomo convert-ruleset <behavior> <format> <source>
-    await execAsync(`"${corePath}" convert-ruleset ${behavior} mrs "${fullPath}" "${tempFilePath}"`)
+    // Convert the binary MRS ruleset to plain text.
+    await execAsync(corePath, ['convert-ruleset', behavior, 'mrs', fullPath, tempFilePath])
     const content = await readFile(tempFilePath, 'utf-8')
     await unlink(tempFilePath)
 

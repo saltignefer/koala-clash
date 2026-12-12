@@ -4,30 +4,17 @@ import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 import { Copy, ExternalLink, Eye, EyeOff, Network, RefreshCcw, RotateCcw } from 'lucide-react'
 import { Input } from '@renderer/components/ui/input'
-import { Spinner } from '@renderer/components/ui/spinner'
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput
 } from '@renderer/components/ui/input-group'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@renderer/components/ui/select'
 import InterfaceModal from '@renderer/components/mihomo/interface-modal'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
 import { platform } from '@renderer/utils/init'
-import {
-  getEffectivePorts,
-  getInterfaces,
-  mihomoHotReloadConfig,
-  mihomoUpgradeUI
-} from '@renderer/utils/ipc'
+import { getEffectivePorts, getInterfaces, mihomoHotReloadConfig } from '@renderer/utils/ipc'
 import { isValidListenAddress } from '@renderer/utils/validate'
 import {
   Group,
@@ -50,26 +37,6 @@ const PORTS: { key: MihomoPortKey; platforms?: NodeJS.Platform[] }[] = [
   { key: 'tproxy-port', platforms: ['linux'] }
 ]
 const shownPorts = PORTS.filter((p) => !p.platforms || p.platforms.includes(platform))
-
-const PANELS = [
-  {
-    name: 'zashboard',
-    url: 'https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip'
-  },
-  {
-    name: 'metacubexd',
-    url: 'https://github.com/MetaCubeX/metacubexd/archive/refs/heads/gh-pages.zip'
-  },
-  {
-    name: 'yacd-meta',
-    url: 'https://github.com/MetaCubeX/Yacd-meta/archive/refs/heads/gh-pages.zip'
-  },
-  { name: 'yacd', url: 'https://github.com/haishanh/yacd/archive/refs/heads/gh-pages.zip' },
-  {
-    name: 'razord-meta',
-    url: 'https://github.com/MetaCubeX/Razord-meta/archive/refs/heads/gh-pages.zip'
-  }
-]
 
 const isPrivateIPv4 = (ip: string): boolean =>
   /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)
@@ -170,8 +137,6 @@ const PortsSection: React.FC = () => {
     'lan-allowed-ips': lanAllowedIps = [],
     'lan-disallowed-ips': lanDisallowedIps = [],
     'external-controller': externalController = '',
-    'external-ui': externalUi = '',
-    'external-ui-url': externalUiUrl = PANELS[0].url,
     'external-controller-cors': cors,
     secret = ''
   } = controledMihomoConfig || {}
@@ -179,14 +144,13 @@ const PortsSection: React.FC = () => {
     'allow-origins': allowOrigins = [],
     'allow-private-network': allowPrivateNetwork = true
   } = cors || {}
-  // ['*'] is what mihomo stores for "any origin"; the list shows it as empty
+  // The list shows the wildcard origin as empty.
   const origins = allowOrigins.length === 1 && allowOrigins[0] === '*' ? [] : allowOrigins
 
   const { data: ports, mutate: mutatePorts } = useSWR('getEffectivePorts', getEffectivePorts)
   const { data: interfaces } = useSWR(allowLan ? 'getInterfaces' : null, getInterfaces)
   const [interfacesOpen, setInterfacesOpen] = useState(false)
   const [showSecret, setShowSecret] = useState(false)
-  const [upgradingUi, setUpgradingUi] = useState(false)
 
   const mixedPort = ports?.['mixed-port']?.value ?? controledMihomoConfig?.['mixed-port'] ?? 0
   const lanIp = Object.values(interfaces ?? {})
@@ -199,33 +163,10 @@ const PortsSection: React.FC = () => {
     await reload()
   }
 
-  const upgradeUi = async (): Promise<void> => {
-    setUpgradingUi(true)
-    try {
-      await mihomoUpgradeUI()
-      toast.success(t('settings.ports.panelUpdated'))
-    } catch (e) {
-      toast.error(`${e}`)
-    } finally {
-      setUpgradingUi(false)
-    }
-  }
-
-  const openPanel = (): void => {
-    const controller = externalController.startsWith(':')
-      ? `127.0.0.1${externalController}`
-      : externalController
-    const [host, port] = controller.split(':')
-    if (['zashboard', 'metacubexd'].some((k) => externalUiUrl.includes(k))) {
-      open(`http://${controller}/ui/#/setup?hostname=${host}&port=${port}&secret=${secret}`)
-    } else if (externalUiUrl.includes('Razord')) {
-      open(`http://${controller}/ui/#/proxies?host=${host}&port=${port}&secret=${secret}`)
-    } else if (secret) {
-      open(`http://${controller}/ui/?hostname=${host}&port=${port}&secret=${secret}`)
-    } else {
-      open(`http://${controller}/ui/?hostname=${host}&port=${port}`)
-    }
-  }
+  const panelHost = externalController
+    .replace(/^(?:0\.0\.0\.0)?:/, '127.0.0.1:')
+    .replace(/^\[::\]:/, '[::1]:')
+  const panelUrl = `http://${panelHost}/ui`
 
   const controller = useDraft(
     externalController,
@@ -403,56 +344,16 @@ const PortsSection: React.FC = () => {
                   </InputGroup>
                 }
               />
-              <SwitchRow
+              <Row
                 id="external-ui"
                 label={t('settings.ports.webPanel')}
-                description={t('settings.ports.webPanelHint', {
-                  url: `http://${externalController.replace(/^:/, '127.0.0.1:')}/ui`
-                })}
-                checked={externalUi === 'ui'}
-                onChange={(v) => patchAndReload({ 'external-ui': v ? 'ui' : undefined })}
-              >
-                <Row
-                  id="external-ui-url"
-                  label={t('settings.ports.panel')}
-                  control={
-                    <>
-                      <IconAction
-                        label={t('settings.ports.updatePanel')}
-                        disabled={upgradingUi}
-                        onClick={upgradeUi}
-                      >
-                        {upgradingUi ? <Spinner /> : <RefreshCcw />}
-                      </IconAction>
-                      <IconAction label={t('settings.ports.openPanel')} onClick={openPanel}>
-                        <ExternalLink />
-                      </IconAction>
-                      <Select
-                        value={externalUiUrl}
-                        onValueChange={async (v) => {
-                          await patchAndReload({ 'external-ui-url': v })
-                          setTimeout(upgradeUi, 1000)
-                        }}
-                      >
-                        <SelectTrigger
-                          size="sm"
-                          className="w-36"
-                          aria-label={t('settings.ports.panel')}
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {PANELS.map((p) => (
-                            <SelectItem key={p.url} value={p.url}>
-                              {p.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </>
-                  }
-                />
-              </SwitchRow>
+                description={t('settings.ports.webPanelHint', { url: panelUrl })}
+                control={
+                  <IconAction label={t('settings.ports.openPanel')} onClick={() => open(panelUrl)}>
+                    <ExternalLink />
+                  </IconAction>
+                }
+              />
               <ListRow
                 id="cors"
                 label={t('settings.ports.cors')}

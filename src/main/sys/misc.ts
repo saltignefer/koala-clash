@@ -54,15 +54,14 @@ export async function setupFirewall(): Promise<void> {
     }
   }
   const script = `
-  $rules = @("mihomo", "mihomo-alpha", "${appName}", "Sparkle", "Mihomo Party")
+  $rules = @("meow", "mihomo", "mihomo-alpha", "${appName}", "Sparkle", "Mihomo Party")
   foreach ($rule in $rules) {
     if (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue) {
       Remove-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue
     }
   }
   $ErrorActionPreference = 'Stop'
-  New-NetFirewallRule -DisplayName "mihomo" -Direction Inbound -Action Allow -Program "${mihomoCorePath('mihomo')}" -Enabled True -Profile Any
-  New-NetFirewallRule -DisplayName "mihomo-alpha" -Direction Inbound -Action Allow -Program "${mihomoCorePath('mihomo-alpha')}" -Enabled True -Profile Any
+  New-NetFirewallRule -DisplayName "meow" -Direction Inbound -Action Allow -Program "${mihomoCorePath()}" -Enabled True -Profile Any
   New-NetFirewallRule -DisplayName "${appName}" -Direction Inbound -Action Allow -Program "${exePath()}" -Enabled True -Profile Any
   `
   // Firewall rules take admin rights, which an app running with the service does not have. Encoded,

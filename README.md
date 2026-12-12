@@ -3,18 +3,31 @@
   <img src="./build/icon.png" alt="Clash" width="128" />
   <br>
   <br>
-  <a href="https://github.com/coolcoala/koala-clash/releases">
-    <img src="https://img.shields.io/github/release/coolcoala/koala-clash/all.svg">
+  <a href="https://github.com/saltignefer/koala-clash/releases">
+    <img src="https://img.shields.io/github/release/saltignefer/koala-clash/all.svg">
   </a>
 </p>
-<h3 align="center">GUI client for <a href="https://github.com/MetaCubeX/mihomo">Mihomo</a></h3>
+<h3 align="center">GUI client for <a href="https://github.com/meow-rs/meow-rs">meow-rs</a></h3>
 
 ## Features
 
-- [x] Out-of-the-box Tun mode without service mode
+- [x] System proxy and TUN mode (TUN requires the bundled service on macOS and Linux)
 - [x] Multiple color themes
-- [x] Support for most Mihomo configuration options
-- [x] Built-in Mihomo cores (stable and alpha)
+- [x] English and Russian UI, including editor schemas
+- [x] Bundled Rust core [meow-rs 0.31.1](https://github.com/meow-rs/meow-rs/releases/tag/v0.31.1) with SHA-256 checks
+
+## Core compatibility and memory use
+
+The core is updated with the application. Old profile files and the mihomo:// import scheme remain
+supported. Meow has a [partial implementation of the controller API](https://github.com/meow-rs/meow-rs/blob/v0.31.1/docs/mihomo-api-compatibility.md).
+The connections view only lists tracked TCP connections. Restarting is necessary for listener
+changes. The previous service cannot start this core. Install the matching service when using
+TUN. Unix packages no longer mark the network engine setuid.
+
+On macOS, closing the window normally hands the menu to a small native app after 30 seconds.
+Open or quit the client from its menu. The full tray stays active when required for PAC, global
+shortcuts, network monitoring or scheduled profile updates. A pending edit, modal dialog or app
+update can delay suspension. Change this behavior in Settings → General → Lightweight mode.
 
 ## Screenshots
 ![Preview](./docs/preview.png)
@@ -25,7 +38,8 @@
 
 - **Node.js** 24 LTS
 - **Bun** 1.4.5 (pinned in package.json)
-- **Git**
+- **Git** and **Go 1.26.x** for the service
+- **macOS builds** require Xcode Command Line Tools with Swift
 
 ### Tech Stack
 
@@ -33,7 +47,7 @@ Koala Clash is built with Electron + React + TypeScript.
 
 **Frontend:** React 19, shadcn/UI, Tailwind CSS, Monaco Editor
 
-**Backend:** Electron, Mihomo Core, sysproxy-go
+**Backend:** Electron, meow-rs and a Go service built from a pinned revision of [sparkle-service](https://github.com/coolcoala/sparkle-service/tree/5dd5695235838b0566a1dadfaca72c5f1151a9ab) with the compatibility patch in this repository.
 
 ### Quick Start
 
@@ -55,7 +69,7 @@ bun run install-electron
 ```
 src/
 ├── main/               # Electron main process
-│   ├── core/           # Mihomo core management
+│   ├── core/           # meow-rs core management
 │   ├── config/         # Configuration management
 │   ├── resolve/        # Tray, shortcuts, auto-updater
 │   ├── sys/            # System integration (sysproxy, autorun)
@@ -94,7 +108,9 @@ bun run build:linux deb --x64
 
 To work on the renderer and tests without installing the proxy core, run
 `bun install --frozen-lockfile --ignore-scripts` and `bun run install-electron`.
-Use a regular installation for the full application. Run the test suite with `bun run test` so
+Use a regular installation for the full application. With a bundled core, the test suite also
+checks startup, authenticated IPC, live updates and shutdown in a temporary directory with DNS,
+TUN and network listeners disabled. Run the test suite with `bun run test` so
 Bun invokes Vitest. Node.js remains the runtime for the Electron build tools.
 
 The type checks use TypeScript 7 through the `typescript-native` alias. ESLint and dependency-cruiser
@@ -112,7 +128,7 @@ monaco-yaml to the worker API in Monaco 0.58. Recheck it when upgrading either p
 | `bun run profile:renderer` | Build with React Profiler and record a Perfetto trace in `out/test-results/renderer.pftrace` |
 
 The Electron test uses temporary user data and fixture IPC responses. It exercises log updates and
-connection controls without launching Mihomo or modifying system settings. On headless Linux,
+connection controls without modifying system settings. On headless Linux,
 use `xvfb-run -a bun run test:electron` after the build. Rebuild with `bun run build:app` after profiling
 to restore the normal renderer.
 

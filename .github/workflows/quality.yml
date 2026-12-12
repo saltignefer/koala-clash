@@ -19,9 +19,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      # Tests use a fixture main process. No proxy core or installation scripts are needed.
+      # The integration test starts the pinned core on an isolated local socket.
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run install-electron
+      - run: node --input-type=module -e "import { prepareMeow } from './scripts/meow.mjs'; await prepareMeow(process.platform, process.arch)"
       - run: bun run typecheck
       - run: bun run test
       - if: runner.os == 'Linux'

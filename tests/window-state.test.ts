@@ -12,8 +12,11 @@ import {
 } from '../src/main/mainWindow'
 import { mainWindow, setCustomTrayWindow, showError } from '../src/main/windowState'
 
-const { config, manage, quit, stream } = vi.hoisted(() => ({
+const { config, manage, quit, stream, park, exit, helper } = vi.hoisted(() => ({
   config: vi.fn(),
+  park: vi.fn(),
+  exit: vi.fn(),
+  helper: vi.fn(),
   manage: vi.fn(),
   quit: vi.fn(),
   stream: vi.fn(async () => {})
@@ -54,7 +57,7 @@ vi.mock('electron', async () => {
     }
   }
   return {
-    app: {},
+    app: { exit },
     BrowserWindow: Window,
     dialog: { showErrorBox: vi.fn() },
     ipcMain: new EventEmitter(),
@@ -66,7 +69,11 @@ vi.mock('@electron-toolkit/utils', () => ({ is: { dev: false } }))
 vi.mock('../build/icon.png?asset', () => ({ default: 'icon' }))
 vi.mock('../src/main/config/app', () => ({ getAppConfig: config }))
 vi.mock('../src/main/config/profile', () => ({}))
-vi.mock('../src/main/core/manager', () => ({ quitWithoutCore: quit }))
+vi.mock('../src/main/core/manager', () => ({ quitWithoutCore: quit, parkForStatus: park }))
+vi.mock('../src/main/statusHelper', () => ({ canUseStatus: () => true, startStatusHelper: helper }))
+vi.mock('../src/main/config/profileStore', () => ({
+  getProfileConfig: async () => ({ items: [] })
+}))
 vi.mock('../src/main/core/mihomoApi', () => ({ setMihomoConnectionsWanted: stream }))
 vi.mock('../src/main/resolve/menu', () => ({ createApplicationMenu: vi.fn() }))
 vi.mock('../src/main/sys/sysproxy', () => ({}))
@@ -181,4 +188,31 @@ it('keeps inserted theme keys with their own windows when the tray is recreated'
   } finally {
     await rm(themesPath, { recursive: true, force: true })
   }
+})
+
+it('only releases Electron after the renderer and native helper both confirm the handoff', async () => {
+  config.mockResolvedValue({
+    autoLightweight: true,
+    autoLightweightMode: 'status',
+    autoLightweightDelay: 5
+  })
+  const win = await createWindow()
+  await showMainWindow()
+  const cancel = vi.fn()
+  helper.mockResolvedValue({ cancel })
+  park.mockResolvedValue(true)
+  win.close()
+  await vi.advanceTimersByTimeAsync(5000)
+  ipcMain.emit('can-suspend-result', { sender: win.webContents }, false)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(helper).not.toHaveBeenCalled()
+  expect(win.isDestroyed()).toBe(false)
+  await showMainWindow()
+  win.close()
+  await vi.advanceTimersByTimeAsync(5000)
+  ipcMain.emit('can-suspend-result', { sender: win.webContents }, true)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(park).toHaveBeenCalledOnce()
+  expect(exit).toHaveBeenCalledOnce()
+  expect(cancel).not.toHaveBeenCalled()
 })

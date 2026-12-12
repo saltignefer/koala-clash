@@ -174,7 +174,7 @@ export async function getIconDataURL(appPath: string): Promise<string> {
   if (!appPath) {
     return otherDevicesIcon
   }
-  if (appPath === 'mihomo') {
+  if (appPath === 'meow') {
     appPath = app.getPath('exe')
   }
 

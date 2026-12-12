@@ -317,11 +317,9 @@ export default {
   },
 
   languages: {
-    zhCN: 'Китайский (упр.)',
     enUS: 'Английский',
     ruRU: 'Русский',
     native: {
-      zhCN: '简体中文',
       enUS: 'English',
       ruRU: 'Русский'
     }
@@ -418,6 +416,7 @@ export default {
       adapterPlaceholder: 'Имя адаптера',
       methods: 'Способы подключения',
       tunHint: 'Весь трафик системы, включая игры и терминал',
+      tunRequiresService: 'Чтобы включить TUN, запустите системную службу в <goto>настройках ядра</goto>.',
       systemDns: 'Менять системный DNS',
       systemDnsHint: 'Пока TUN включён, ставить 1.1.1.1, чтобы запросы шли через TUN',
       firewall: 'Правила брандмауэра',
@@ -463,7 +462,10 @@ export default {
       keep: 'Что оставить',
       keepCore: 'Только ядро',
       keepCoreAndTray: 'Ядро и трей',
-      keepCoreAndMenu: 'Ядро и меню',
+      keepCoreAndStatus: 'Ядро и мини-меню',
+      keepCoreAndMenu: 'Ядро и полное меню',
+      keepStatusHint:
+        'Ядро работает без Electron. В строке меню остаются «Открыть» и «Выход». Если включены PAC, глобальные сочетания клавиш, автообновление профилей или мониторинг сети, сохраняется полное меню.',
       keepCoreHint:
         'Интерфейс закроется, ядро продолжит работать. Вернуть окно можно повторным запуском',
       after: 'Включать через'
@@ -529,29 +531,19 @@ export default {
     core: {
       title: 'Ядро',
       build: 'Сборка',
-      core: 'Ядро mihomo',
       version: 'Версия {{version}}',
-      stable: 'Стабильная',
-      alpha: 'Альфа',
-      notDownloaded: 'не скачана',
-      alphaPending: 'Альфа ещё не скачана, пока работает стабильная',
-      download: 'Скачать',
-      update: 'Обновление ядра',
-      check: 'Проверить',
-      alreadyLatest: 'Установлена последняя версия ядра',
+      bundled: 'Ядро обновляется вместе с Koala Clash.',
+      serviceRequired: 'Для TUN выберите «Служба» и запустите системную службу.',
       rights: 'Права',
       howToRun: 'Как запускать ядро',
       taskScheduler: 'Планировщик',
-      elevated: 'С правами',
+      standard: 'Обычный',
       serviceShort: 'Служба',
       servicePortable: 'Недоступно в портативной версии',
       serviceMode: 'Системная служба',
       task: 'Задача в планировщике',
       taskOn: 'Создана',
       taskOff: 'Не создана. Koala Clash перезапустится от имени администратора и создаст её',
-      permission: 'Права ядра',
-      permissionOn: 'Выданы',
-      permissionOff: 'Не выданы, без них TUN не работает',
       checking: 'Проверка…',
       service: {
         running: 'Работает',
@@ -574,12 +566,6 @@ export default {
       uninstallConfirm: 'Удалить',
       taskCreate: 'Создать',
       taskDelete: 'Удалить',
-      grant: 'Выдать',
-      revoke: 'Отозвать',
-      rightsOf: {
-        mihomo: 'Права стабильной сборки',
-        'mihomo-alpha': 'Права альфа-сборки'
-      },
       serviceDone: {
         init: 'Доступ к службе получен',
         install: 'Служба установлена',
@@ -589,8 +575,6 @@ export default {
         stop: 'Служба остановлена'
       },
       taskRemoved: 'Задача в планировщике удалена',
-      permissionRevoked: 'Права ядра отозваны',
-      permissionGranted: 'Права ядра выданы',
       grantTitle: 'Запускать ядро через планировщик задач?',
       grantDescription:
         'Koala Clash закроется. Затем один раз запустите его от имени администратора',
@@ -598,7 +582,6 @@ export default {
       ungrantTitle: 'Отключить запуск через планировщик задач?',
       ungrantDescription: 'Без него TUN может работать некорректно',
       ungrantNoRestart: 'Отключить',
-      ungrantConfirm: 'Отозвать',
       ungrantAndRestart: 'Отключить и перезапустить приложение',
       logs: 'Логи',
       logLevel: 'Уровень логов',
@@ -647,7 +630,7 @@ export default {
       password: 'Пароль',
       skipAuth: 'Адреса без пароля',
       controller: 'Внешний контроллер',
-      controllerHint: 'API для веб-панелей вроде zashboard',
+      controllerHint: 'Управляйте ядром через HTTP API или встроенную веб-панель.',
       controllerAddress: 'Адрес',
       controllerAddressHint: 'Пусто — контроллер выключен',
       controllerFormat: 'Нужен адрес вида 127.0.0.1:9090 или :9090',
@@ -657,9 +640,6 @@ export default {
       newSecret: 'Сгенерировать новый секрет',
       webPanel: 'Веб-панель',
       webPanelHint: 'Откроется по адресу {{url}}',
-      panel: 'Панель',
-      updatePanel: 'Скачать свежую версию панели',
-      panelUpdated: 'Панель обновлена',
       openPanel: 'Открыть в браузере',
       cors: 'Разрешённые сайты (CORS)',
       corsHint: 'Пустой список — любые',
@@ -689,7 +669,7 @@ export default {
     },
     about: {
       title: 'О программе',
-      versions: 'Версия {{app}} · mihomo {{core}}',
+      versions: 'Версия {{app}} · meow-rs {{core}}',
       checkUpdates: 'Проверить обновления',
       upToDate: 'Установлена последняя версия · проверено в {{time}}',
       tour: 'Обучение',
@@ -783,14 +763,11 @@ export default {
   },
 
   resources: {
-    geoipDatabase: 'База данных GeoIP',
     geositeDatabase: 'База данных GeoSite',
-    mmdbDatabase: 'База данных MMDB',
+    mmdbDatabase: 'База GeoIP (MMDB)',
     asnDatabase: 'База данных ASN',
-    geoipDataMode: 'Режим данных GeoIP',
     autoUpdateGeoData: 'Автообновление геобаз',
     updateInterval: 'Интервал обновления (часы)',
-    geoUpdateSuccess: 'Геобазы обновлены',
     proxyProvider: 'Набор прокси',
     nodeCount_one: '{{formatted}} сервер',
     nodeCount_few: '{{formatted}} сервера',

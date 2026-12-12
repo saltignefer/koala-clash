@@ -1,5 +1,5 @@
 export const defaultConfig: AppConfig = {
-  core: 'mihomo',
+  core: 'meow',
   silentStart: false,
   appTheme: 'system',
   useWindowFrame: false,
@@ -14,15 +14,16 @@ export const defaultConfig: AppConfig = {
   sysProxy: { enable: true, mode: 'manual' },
   proxyMode: false,
   disableGPU: false,
-  autoLightweightMode: 'core',
-  mainSwitchMode: 'tun',
+  autoLightweight: process.platform === 'darwin',
+  autoLightweightMode: process.platform === 'darwin' ? 'status' : 'core',
+  autoLightweightDelay: process.platform === 'darwin' ? 30 : 60,
+  mainSwitchMode: process.platform === 'win32' ? 'tun' : 'sysproxy',
   setSystemDns: true
 }
 
 export const defaultControledMihomoConfig: Partial<MihomoConfig> = {
   'external-controller': '',
   'external-ui': '',
-  'external-ui-url': 'https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip',
   'external-controller-cors': {
     'allow-origins': ['https://metacubex.github.io', 'https://board.zash.run.place'],
     'allow-private-network': false
@@ -49,14 +50,14 @@ export const defaultControledMihomoConfig: Partial<MihomoConfig> = {
   'geox-url': {
     geoip: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip-lite.dat',
     geosite: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat',
-    mmdb: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb',
+    mmdb: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country-lite.mmdb',
     asn: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb'
   }
 }
 
 // The TUN settings used when the profile has no `tun` block of its own
 export const defaultTunConfig: MihomoTunConfig = {
-  device: process.platform === 'darwin' ? undefined : 'mihomo',
+  device: process.platform === 'darwin' ? undefined : 'meow',
   stack: 'mixed',
   'auto-route': true,
   'auto-redirect': false,
