@@ -1,6 +1,7 @@
-import { ChildProcess, execFile, execFileSync, spawn } from 'child_process'
+import { ChildProcess, execFile, spawn } from 'child_process'
 import {
   dataDir,
+  hasCorePermission,
   installedCores,
   logPath,
   mihomoCorePath,
@@ -10,7 +11,9 @@ import {
   mihomoWorkConfigPath,
   mihomoWorkDir
 } from '../utils/dirs'
-import { generateProfile, getRuntimeConfig } from './factory'
+import { generateProfile } from './factory'
+import { getRuntimeConfig } from './runtimeConfig'
+import { isStopping, stopChildProcess } from './childLifecycle'
 import {
   getAppConfig,
   getControledMihomoConfig,
@@ -30,7 +33,7 @@ import {
   setControllerViaService,
   mihomoUpgrade
 } from './mihomoApi'
-import { readFile, rm, writeFile } from 'fs/promises'
+import { lstat, readFile, rm, writeFile } from 'fs/promises'
 import { promisify } from 'util'
 import { mainWindow, showError } from '..'
 import path from 'path'
@@ -99,7 +102,13 @@ let recoverDNSTimer: NodeJS.Timeout | null = null
 let networkDetectionTimer: NodeJS.Timeout | null = null
 let networkDownHandled = false
 
-let child: ChildProcess
+interface LocalCore {
+  process: ChildProcess
+  startup: Promise<unknown> | null
+  cancelStart?: () => void
+}
+
+let child: LocalCore | undefined
 let retry = 10
 
 // The (re)start in flight, settled once its controller is up or the start has failed
@@ -235,7 +244,7 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
   const env = {
     PATH: process.env.PATH
   }
-  child = spawn(
+  const launched = spawn(
     corePath,
     [
       '-d',
@@ -253,8 +262,10 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
       env: env
     }
   )
+  const local: LocalCore = { process: launched, startup: coreStarting }
+  child = local
   if (detached) {
-    child.unref()
+    launched.unref()
     return new Promise((resolve) => {
       resolve([new Promise(() => {})])
     })
@@ -266,19 +277,22 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
     outputTail.splice(0, outputTail.length - CORE_OUTPUT_TAIL)
   }
   // The log outlives this core, so its exit must not end it
-  child.stdout?.pipe(coreLog, { end: false })
-  child.stderr?.pipe(coreLog, { end: false })
-  child.stdout?.on('data', rememberOutput)
-  child.stderr?.on('data', rememberOutput)
+  launched.stdout?.pipe(coreLog, { end: false })
+  launched.stderr?.pipe(coreLog, { end: false })
+  launched.stdout?.on('data', rememberOutput)
+  launched.stderr?.on('data', rememberOutput)
   return new Promise((resolve, reject) => {
     let ready = false
-    child.on('error', (error) => {
+    const isCurrent = (): boolean => child === local && !isStopping(launched)
+    // A stop may time out without a close event while the controller is still starting.
+    local.cancelStart = () => resolve([])
+    launched.on('error', (error) => {
+      if (!isCurrent()) return
       reject(isSpawnFailure(error) ? new CoreError('binary-missing', error) : error)
     })
-    child.on('close', async (code, signal) => {
-      await writeFile(logPath(), `[Manager]: Core closed, code: ${code}, signal: ${signal}\n`, {
-        flag: 'a'
-      })
+    launched.on('close', async (code, signal) => {
+      if (!isCurrent()) return
+      void logManager(`Core closed, code: ${code}, signal: ${signal}`)
       const failure = new CoreError(
         'crashed',
         [`code: ${code}, signal: ${signal}`, ...outputTail].join('\n')
@@ -289,7 +303,7 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
         return
       }
       if (retry) {
-        await writeFile(logPath(), `[Manager]: Try Restart Core\n`, { flag: 'a' })
+        void logManager('Try Restart Core')
         retry--
         await restartCore()
       } else {
@@ -304,7 +318,8 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
     // so this can come before the line that says it is listening
     let sawTunPermissionError = false
     let checkTun: (() => void) | null = null
-    child.stdout?.on('data', async (data) => {
+    launched.stdout?.on('data', async (data) => {
+      if (!isCurrent()) return
       const text = pendingOutput + data.toString()
       const end = text.lastIndexOf('\n') + 1
       pendingOutput = text.slice(end)
@@ -326,6 +341,7 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
 
       if (process.platform === 'win32' && str.includes('updater: finished')) {
         await runCore(() => stopCore(true))
+        return
       }
 
       const controllerUp =
@@ -333,10 +349,10 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
         (process.platform === 'win32' && str.includes('RESTful API pipe listening at'))
       if (controllerUp) {
         ready = true
+        local.cancelStart = undefined
         setCoreStatus('running')
         resolve([
           new Promise<void>((resolve, reject) => {
-            const core = child
             let done = false
             let tunHandled = false
 
@@ -347,7 +363,7 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
               mainWindow?.webContents.send('groupsUpdated')
               mainWindow?.webContents.send('rulesUpdated')
               await new Promise((r) => setTimeout(r, 100))
-              await applyLogLevel(logLevel).catch(() => {})
+              if (isCurrent()) await applyLogLevel(logLevel).catch(() => {})
               resolve()
             }
 
@@ -362,14 +378,19 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
 
             const since = Date.now()
             const poll = setInterval(() => {
-              const exited = core.exitCode !== null || core.signalCode !== null
+              const exited = launched.exitCode !== null || launched.signalCode !== null
               // Providers fetched for the first time can take this long; past it the groups are
               // shown as they are
               const tooLong = Date.now() - since > 60_000
-              if (exited || tooLong || existsSync(readyFile)) {
+              if (exited || !isCurrent()) {
+                clearInterval(poll)
+                resolve()
+                return
+              }
+              if (tooLong || existsSync(readyFile)) {
                 clearInterval(poll)
                 rm(readyFile, { force: true }).catch(() => {})
-                if (!exited) finish()
+                finish()
               }
             }, 20)
           })
@@ -379,7 +400,9 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
       checkTun?.()
       if (controllerUp) {
         await startMihomoTraffic()
+        if (!isCurrent()) return
         await startMihomoConnections()
+        if (!isCurrent()) return
         startMihomoLogs(logLevel)
         retry = 10
       }
@@ -599,9 +622,14 @@ export async function stopCore(force = false): Promise<void> {
     await stopServiceCore()
   }
 
-  if (child && !child.killed) {
-    await stopChildProcess(child)
-    child = undefined as unknown as ChildProcess
+  if (child) {
+    const stopping = child
+    await stopChildProcess(stopping.process, logManager)
+    stopping.cancelStart?.()
+    if (child !== stopping) return
+    // A replacement launch owns pending group requests until it becomes ready.
+    if (!coreStarting || coreStarting === stopping.startup) markGroupsReady()
+    child = undefined
   }
   setCoreStatus('stopped')
 
@@ -627,77 +655,6 @@ export async function stopCore(force = false): Promise<void> {
     }
     await rm(path.join(dataDir(), 'core.pid')).catch(() => {})
   }
-}
-
-async function stopChildProcess(process: ChildProcess): Promise<void> {
-  return new Promise<void>((resolve) => {
-    if (!process || process.killed) {
-      resolve()
-      return
-    }
-
-    const pid = process.pid
-    if (!pid) {
-      resolve()
-      return
-    }
-
-    process.removeAllListeners()
-
-    let isResolved = false
-    const timers: NodeJS.Timeout[] = []
-
-    const resolveOnce = async (): Promise<void> => {
-      if (!isResolved) {
-        isResolved = true
-
-        timers.forEach((timer) => clearTimeout(timer))
-        resolve()
-      }
-    }
-
-    process.once('close', resolveOnce)
-    process.once('exit', resolveOnce)
-
-    try {
-      process.kill('SIGINT')
-
-      const timer1 = setTimeout(async () => {
-        if (!process.killed && !isResolved) {
-          try {
-            if (pid) {
-              globalThis.process.kill(pid, 0)
-              process.kill('SIGTERM')
-            }
-          } catch {
-            await resolveOnce()
-          }
-        }
-      }, 3000)
-      timers.push(timer1)
-
-      const timer2 = setTimeout(async () => {
-        if (!process.killed && !isResolved) {
-          try {
-            if (pid) {
-              globalThis.process.kill(pid, 0)
-              process.kill('SIGKILL')
-              await writeFile(logPath(), `[Manager]: Force killed process ${pid} with SIGKILL\n`, {
-                flag: 'a'
-              })
-            }
-          } catch {
-            // ignore
-          }
-          await resolveOnce()
-        }
-      }, 6000)
-      timers.push(timer2)
-    } catch (error) {
-      resolveOnce()
-      return
-    }
-  })
 }
 
 // A failed start leaves no core running, while a rejected readiness promise (e.g. TUN) does not
@@ -774,8 +731,8 @@ export async function keepCoreAlive(): Promise<void> {
   if (serviceCore) return
   try {
     await startCore(true)
-    if (child && child.pid) {
-      await writeFile(path.join(dataDir(), 'core.pid'), child.pid.toString())
+    if (child?.process.pid) {
+      await writeFile(path.join(dataDir(), 'core.pid'), child.process.pid.toString())
     }
   } catch (e) {
     showError(t('tray.coreStartError'), `${e}`)
@@ -856,28 +813,12 @@ export async function manualGrantCorePermition(
   await Promise.all(targetCores.map((core) => grantPermission(core)))
 }
 
-export function checkCorePermissionSync(coreName: 'mihomo' | 'mihomo-alpha'): boolean {
-  if (process.platform === 'win32') return true
-  try {
-    const corePath = mihomoCorePath(coreName)
-    const stdout = execFileSync('ls', ['-l', corePath], { encoding: 'utf8' })
-    const permissions = stdout.trim().split(/\s+/)[0]
-    return permissions.includes('s') || permissions.includes('S')
-  } catch {
-    return false
-  }
-}
-
 export async function checkCorePermission(): Promise<{ mihomo: boolean; 'mihomo-alpha': boolean }> {
-  const execFilePromise = promisify(execFile)
-
   const checkPermission = async (coreName: 'mihomo' | 'mihomo-alpha'): Promise<boolean> => {
+    if (process.platform === 'win32') return false
     try {
-      const corePath = mihomoCorePath(coreName)
-      const { stdout } = await execFilePromise('ls', ['-l', corePath])
-      const permissions = stdout.trim().split(/\s+/)[0]
-      return permissions.includes('s') || permissions.includes('S')
-    } catch (error) {
+      return hasCorePermission((await lstat(mihomoCorePath(coreName))).mode)
+    } catch {
       return false
     }
   }
@@ -1019,7 +960,7 @@ export async function startNetworkDetection(): Promise<void> {
 
   networkDetectionTimer = setInterval(async () => {
     if (isAnyNetworkInterfaceUp(extendedBypass) && net.isOnline()) {
-      if ((networkDownHandled && !child) || (child && child.killed)) {
+      if (networkDownHandled && !child) {
         const promises = await startCore()
         await Promise.all(promises)
         if (writeSysProxy) triggerSysProxy(true, onlyActiveDevice)

@@ -18,12 +18,9 @@ import {
 import { linkGeoFiles } from '../utils/geo'
 import { existsSync } from 'fs'
 import { ruleProblem, ruleScopeOf } from '../../shared/rule-check'
+import { publishRuntimeConfig } from './runtimeConfig'
 
-let runtimeConfigStr: string,
-  rawProfileStr: string,
-  currentProfileStr: string,
-  runtimeConfig: MihomoConfig,
-  lastMixedPort: number | undefined
+let lastMixedPort: number | undefined
 
 const LOG_LEVELS: readonly LogLevel[] = ['silent', 'error', 'warning', 'info', 'debug']
 
@@ -169,12 +166,6 @@ export async function getEffectiveGeo(): Promise<MihomoGeoSettings> {
   return resolveGeo(await getProfile(current), await getControledMihomoConfig(), customGeo)
 }
 
-// 辅助函数：处理带偏移量的规则
-// Own rules (profiles/<id>.rules.yaml) the core would refuse in the last built config
-let skippedRules: SkippedRules = { rules: [] }
-
-export const getSkippedRules = (): SkippedRules => skippedRules
-
 // "N,RULE" puts a rule at position N; the rule itself follows the number
 const withoutOffset = (line: string): string => {
   const parts = line.split(',')
@@ -213,7 +204,16 @@ function processRulesWithOffset(ruleStrings: string[], currentRules: string[], i
   return { normalRules, insertRules: rules }
 }
 
-export async function generateProfile(): Promise<{ logLevel: LogLevel }> {
+// A startup and a settings change may both target the same working file.
+let generation: Promise<unknown> = Promise.resolve()
+
+export function generateProfile(): Promise<{ logLevel: LogLevel }> {
+  const run = generation.then(buildProfile)
+  generation = run.catch(() => {})
+  return run
+}
+
+async function buildProfile(): Promise<{ logLevel: LogLevel }> {
   const { current } = await getProfileConfig()
   const appConfig = await getAppConfig()
   const {
@@ -223,9 +223,10 @@ export async function generateProfile(): Promise<{ logLevel: LogLevel }> {
     customGeo = []
   } = appConfig
   const proxyModeEnabled = appConfig.proxyMode ?? false
-  const currentProfile = await getProfile(current)
-  rawProfileStr = await getProfileStr(current)
-  currentProfileStr = stringifyYaml(currentProfile)
+  const raw = await getProfileStr(current)
+  const parsed = parseYaml<MihomoConfig>(raw)
+  const currentProfile = typeof parsed === 'object' ? parsed : ({} as MihomoConfig)
+  const original = stringifyYaml(currentProfile)
   const controledMihomoConfig = await getControledMihomoConfig()
 
   const configToMerge = JSON.parse(JSON.stringify(controledMihomoConfig))
@@ -263,7 +264,7 @@ export async function generateProfile(): Promise<{ logLevel: LogLevel }> {
     currentProfile['find-process-mode'] = defaultFindProcessMode
   }
 
-  skippedRules = { profileId: current, rules: [] }
+  let skippedRules: SkippedRules = { profileId: current, rules: [] }
   const ruleFilePath = rulePath(current || 'default')
   if (existsSync(ruleFilePath)) {
     const ruleFileContent = await readFile(ruleFilePath, 'utf-8')
@@ -341,8 +342,7 @@ export async function generateProfile(): Promise<{ logLevel: LogLevel }> {
 
   await cleanProfile(profile)
 
-  runtimeConfig = profile
-  runtimeConfigStr = stringifyYaml(profile)
+  const runtimeConfigStr = stringifyYaml(profile)
   if (diffWorkDir) {
     await prepareProfileWorkDir(current)
   }
@@ -350,6 +350,8 @@ export async function generateProfile(): Promise<{ logLevel: LogLevel }> {
     diffWorkDir ? mihomoWorkConfigPath(current) : mihomoWorkConfigPath('work'),
     runtimeConfigStr
   )
+
+  publishRuntimeConfig({ profile, yaml: runtimeConfigStr, raw, parsed: original, skipped: skippedRules })
 
   // The mixed port can follow the profile, so switching profiles may move it
   const previousMixedPort = lastMixedPort
@@ -424,13 +426,6 @@ function configureLanSettings(profile: MihomoConfig): void {
     return
   }
 
-  if (!profile['allow-lan']) {
-    delete partialProfile['allow-lan']
-    delete partialProfile['lan-allowed-ips']
-    delete partialProfile['lan-disallowed-ips']
-    return
-  }
-
   const allowedIps = profile['lan-allowed-ips']
   if (allowedIps?.length === 0) {
     delete partialProfile['lan-allowed-ips']
@@ -479,20 +474,4 @@ async function prepareProfileWorkDir(current: string | undefined): Promise<void>
     await mkdir(mihomoProfileWorkDir(current), { recursive: true })
   }
   await linkGeoFiles(mihomoProfileWorkDir(current))
-}
-
-export async function getRuntimeConfigStr(): Promise<string> {
-  return runtimeConfigStr
-}
-
-export async function getRawProfileStr(): Promise<string> {
-  return rawProfileStr
-}
-
-export async function getCurrentProfileStr(): Promise<string> {
-  return currentProfileStr
-}
-
-export async function getRuntimeConfig(): Promise<MihomoConfig> {
-  return runtimeConfig
 }

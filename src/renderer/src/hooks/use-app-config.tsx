@@ -1,7 +1,7 @@
 import React, { createContext, useContext, ReactNode } from 'react'
 import { toast } from 'sonner'
 import useSWR from 'swr'
-import { getAppConfig, patchAppConfig as patch } from '@renderer/utils/ipc'
+import { getAppConfig, patchAppConfig as patch, onIpc } from '@renderer/utils/ipc'
 
 interface AppConfigContextType {
   appConfig: AppConfig | undefined
@@ -25,13 +25,10 @@ export const AppConfigProvider: React.FC<{ children: ReactNode }> = ({ children 
   }
 
   React.useEffect(() => {
-    window.electron.ipcRenderer.on('appConfigUpdated', () => {
+    return onIpc('appConfigUpdated', () => {
       mutateAppConfig()
     })
-    return (): void => {
-      window.electron.ipcRenderer.removeAllListeners('appConfigUpdated')
-    }
-  }, [])
+  }, [mutateAppConfig])
 
   return (
     <AppConfigContext.Provider value={{ appConfig, mutateAppConfig, patchAppConfig }}>

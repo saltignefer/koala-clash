@@ -90,11 +90,9 @@ import {
   getRuntimeConfigStr,
   getRawProfileStr,
   getCurrentProfileStr,
-  getEffectivePorts,
-  getEffectiveLogLevel,
-  getEffectiveGeo,
   getSkippedRules
-} from '../core/factory'
+} from '../core/runtimeConfig'
+import { getEffectivePorts, getEffectiveLogLevel, getEffectiveGeo } from '../core/factory'
 import { getInterfaces } from '../sys/interface'
 import { closeTrayIcon, setDockVisible, showTrayIcon, updateTrayIcon } from '../resolve/tray'
 import { registerShortcut } from '../resolve/shortcut'

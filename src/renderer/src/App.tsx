@@ -11,6 +11,7 @@ import {
   checkUpdate,
   declineElevation,
   needsFirstRunAdmin,
+  onIpc,
   restartAsAdmin,
   setNativeTheme
 } from '@renderer/utils/ipc'
@@ -95,7 +96,7 @@ const App: React.FC = () => {
     if (!configLoaded) return
     setNativeTheme(appTheme)
     setTheme(appTheme)
-  }, [configLoaded, appTheme, systemTheme])
+  }, [configLoaded, appTheme, systemTheme, setTheme])
 
   useEffect(() => {
     if (!configLoaded) return
@@ -117,7 +118,6 @@ const App: React.FC = () => {
       setShowQuitConfirm(true)
     }
     const handleShowProfileInstallConfirm = (
-      _event: unknown,
       data: { url: string; name?: string | null }
     ): void => {
       profileInstallConfirmedRef.current = false
@@ -125,18 +125,20 @@ const App: React.FC = () => {
       setShowProfileInstallConfirm(true)
     }
 
-    window.electron.ipcRenderer.on('show-quit-confirm', handleShowQuitConfirm)
-    window.electron.ipcRenderer.on('show-profile-install-confirm', handleShowProfileInstallConfirm)
-
-    const handleShowError = (_event: unknown, title: string, message: string): void => {
+    const handleShowError = (title: string, message: string): void => {
       toast.error(title, { description: message })
     }
-    window.electron.ipcRenderer.on('showError', handleShowError)
 
     const handleNeedsAdminSetup = (): void => {
       setShowAdminRequired(true)
     }
-    window.electron.ipcRenderer.on('needs-admin-setup', handleNeedsAdminSetup)
+
+    const detach = [
+      onIpc('show-quit-confirm', handleShowQuitConfirm),
+      onIpc('show-profile-install-confirm', handleShowProfileInstallConfirm),
+      onIpc('showError', handleShowError),
+      onIpc('needs-admin-setup', handleNeedsAdminSetup)
+    ]
 
     if (platform === 'win32') {
       needsFirstRunAdmin().then((needs) => {
@@ -144,12 +146,7 @@ const App: React.FC = () => {
       })
     }
 
-    return (): void => {
-      window.electron.ipcRenderer.removeAllListeners('show-quit-confirm')
-      window.electron.ipcRenderer.removeAllListeners('show-profile-install-confirm')
-      window.electron.ipcRenderer.removeAllListeners('needs-admin-setup')
-      window.electron.ipcRenderer.removeAllListeners('showError')
-    }
+    return () => detach.forEach((unsubscribe) => unsubscribe())
   }, [])
 
   const handleQuitConfirm = (confirmed: boolean): void => {

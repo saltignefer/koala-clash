@@ -81,7 +81,7 @@ export const GroupsProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       detachIpc()
       unsubscribe()
     }
-  }, [])
+  }, [mutate])
 
   return <GroupsContext.Provider value={{ groups, mutate }}>{children}</GroupsContext.Provider>
 }

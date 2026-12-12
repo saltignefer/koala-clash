@@ -1,0 +1,32 @@
+name: Quality
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # Tests use a fixture main process. No proxy core or installation scripts are needed.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec install-electron
+      - run: pnpm typecheck
+      - run: pnpm test
+      - if: runner.os == 'Linux'
+        run: pnpm lint:check && pnpm check:unused && pnpm check:cycles
+      - run: pnpm build:app
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a pnpm test:electron
+      - if: runner.os != 'Linux'
+        run: pnpm test:electron

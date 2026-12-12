@@ -34,8 +34,7 @@ export async function applyTheme(theme: string): Promise<void> {
 
 export async function downloadCustomCss(
   url: string,
-  proxy?: { protocol: string; host: string; port: number },
-  existingFile?: string
+  proxy?: { protocol: string; host: string; port: number }
 ): Promise<string> {
   const httpsAgent = new https.Agent()
   const res = await axios.get(url, {
@@ -46,7 +45,10 @@ export async function downloadCustomCss(
   })
   const css = String(res.data)
   const label = new URL(url).pathname.split('/').pop()?.replace(/\.css$/i, '') || 'Custom Theme'
-  const content = `/* ${label} */\n${css}`
+  return `/* ${label} */\n${css}`
+}
+
+export async function saveCustomCss(content: string, existingFile?: string): Promise<string> {
   if (existingFile) {
     const existingPath = path.join(themesDir(), existingFile)
     if (existsSync(existingPath)) {

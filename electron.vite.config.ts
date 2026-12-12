@@ -17,7 +17,7 @@ const monacoEditorPlugin = isObjectWithDefaultFunction(monacoEditorPluginModule)
   : monacoEditorPluginModule
 
 // main and preload leave dependencies external by default
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   main: {},
   preload: {},
   renderer: {
@@ -31,7 +31,8 @@ export default defineConfig({
     },
     resolve: {
       alias: {
-        '@renderer': resolve('src/renderer/src')
+        '@renderer': resolve('src/renderer/src'),
+        ...(mode === 'profiling' ? { 'react-dom/client': 'react-dom/profiling' } : {})
       }
     },
     plugins: [
@@ -49,4 +50,4 @@ export default defineConfig({
       })
     ]
   }
-})
+}))

@@ -1,11 +1,21 @@
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import { registerIpcMainHandlers } from './utils/ipc'
 import windowStateKeeper from 'electron-window-state'
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, shell } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  Notification,
+  powerMonitor,
+  shell
+} from 'electron'
 import { addProfileItem, getAppConfig, patchControledMihomoConfig } from './config'
 import { quitWithoutCore, startCore, stopCore } from './core/manager'
 import { setMihomoConnectionsWanted } from './core/mihomoApi'
 import { debounce } from './utils/debounce'
+import { loadWithRecovery } from './utils/windowRecovery'
 import { reportCoreError } from './core/status'
 import { triggerSysProxy } from './sys/sysproxy'
 // the app icon; resources/icon.png is the tray's "connected" icon
@@ -27,7 +37,6 @@ import { getAppConfigSync } from './config/app'
 import { declineElevation, ELEVATION_DECLINED_ARG } from './utils/elevation'
 import { t } from './utils/i18n'
 import { decodeHeaderText } from './utils/headers'
-
 
 let quitTimeout: NodeJS.Timeout | null = null
 export let mainWindow: BrowserWindow | null = null
@@ -335,6 +344,7 @@ app.whenReady().then(async () => {
   } catch (e) {
     dialog.showErrorBox(t('dialog.appInitFailed'), `${e}`)
     app.quit()
+    return
   }
 
   // Default open or close DevTools by F12 in development
@@ -378,6 +388,8 @@ app.whenReady().then(async () => {
   const coreStartPromise = (async (): Promise<void> => {
     try {
       const [startPromise] = await startCore()
+      // A stop can cancel startup before the controller is ready.
+      if (!startPromise) return
       startPromise
         .catch((e) => {
           // TUN failing to start leaves the core running, so nothing else reports it
@@ -588,31 +600,6 @@ export async function createWindow(appConfig?: AppConfig): Promise<void> {
         await scheduleLightweightMode()
       }
     })
-    mainWindow.webContents.on('did-fail-load', () => {
-      mainWindow?.webContents.reload()
-    })
-
-    mainWindow.webContents.on('render-process-gone', (_event, details) => {
-      if (details.reason === 'clean-exit') return
-      logWindowEvent(`renderer gone (${details.reason}, exit code ${details.exitCode}), reloading`)
-      if (!mainWindow || mainWindow.isDestroyed()) return
-      try {
-        mainWindow.webContents.reload()
-      } catch {
-        // ignore
-      }
-    })
-
-    mainWindow.webContents.on('unresponsive', () => {
-      logWindowEvent('renderer unresponsive, crashing and reloading it')
-      if (!mainWindow || mainWindow.isDestroyed()) return
-      try {
-        mainWindow.webContents.forcefullyCrashRenderer()
-        mainWindow.webContents.reload()
-      } catch {
-        // ignore
-      }
-    })
 
     mainWindow.on('focus', () => {
       if (!mainWindow || mainWindow.isDestroyed()) return
@@ -683,13 +670,27 @@ export async function createWindow(appConfig?: AppConfig): Promise<void> {
       shell.openExternal(details.url)
       return { action: 'deny' }
     })
-    // HMR for renderer base on electron-vite cli.
-    // Load the remote URL for development or the local html file for production.
-    if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-      mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
-    } else {
-      mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
-    }
+    const devUrl = is.dev && process.env['ELECTRON_RENDERER_URL']
+    loadWithRecovery(
+      win.webContents,
+      () =>
+        devUrl ? win.loadURL(devUrl) : win.loadFile(join(__dirname, '../renderer/index.html')),
+      logWindowEvent,
+      async (reason) => {
+        const { response } = await dialog.showMessageBox({
+          type: 'error',
+          message: t('dialog.appInitFailed'),
+          detail: reason,
+          buttons: [t('menu.reload'), t('menu.quitApp')],
+          cancelId: 1
+        })
+        if (win.isDestroyed()) return false
+        if (response === 0) return true
+        setNotQuitDialog()
+        app.quit()
+        return false
+      }
+    )
   } finally {
     isCreatingWindow = false
     if (createWindowPromiseResolve) {

@@ -1,4 +1,5 @@
 import {
+  mihomoCorePath,
   mihomoProfileWorkDir,
   mihomoTestDir,
   mihomoWorkDir,
@@ -9,8 +10,9 @@ import {
   rulePath
 } from '../utils/dirs'
 import { mkdir, readFile, rm, writeFile } from 'fs/promises'
+import { randomUUID } from 'crypto'
 import { restartCore, testConfigFile, waitForCoreStart } from '../core/manager'
-import { getRuntimeConfig } from '../core/factory'
+import { getRuntimeConfig } from '../core/runtimeConfig'
 import { isConfigRejection, mihomoHotReloadConfig } from '../core/mihomoApi'
 import { CoreError, getCoreState } from '../core/status'
 import { getAppConfig, patchAppConfig } from './app'
@@ -28,7 +30,7 @@ import { getUserAgent } from '../utils/userAgent'
 import { decodeHeaderText } from '../utils/headers'
 import { getHWID, getDeviceOS, getOSVersion, getDeviceModel } from '../utils/deviceInfo'
 import { t } from '../utils/i18n'
-import { downloadCustomCss } from '../resolve/theme'
+import { downloadCustomCss, saveCustomCss } from '../resolve/theme'
 import {
   applyProfilePatch,
   diffProfile,
@@ -78,6 +80,7 @@ export async function changeCurrentProfile(id: string): Promise<void> {
 
 async function switchCurrentProfile(id: string): Promise<void> {
   const config = await getProfileConfig()
+  if (!(await getProfileItem(id))) throw new Error('Profile not found')
   const previous = config.current
   config.current = id
   await saveProfileConfig(config)
@@ -133,20 +136,45 @@ async function replaceProfileItem(item: ProfileItem): Promise<void> {
   await saveProfileConfig(config)
 }
 
-export async function addProfileItem(item: Partial<ProfileItem>): Promise<void> {
-  if (item.url && item.type === 'remote') {
-    const config = await getProfileConfig()
-    const duplicate = config.items?.find((existing) => existing.url === item.url && existing.id !== item.id)
-    if (duplicate) {
-      throw new Error(t('error.duplicateProfile'))
-    }
+function checkDuplicateUrl(config: ProfileConfig, item: Partial<ProfileItem>): void {
+  if (item.type !== 'remote' || !item.url) return
+  if (config.items?.some((existing) => existing.url === item.url && existing.id !== item.id)) {
+    throw new Error(t('error.duplicateProfile'))
   }
-  const { item: newItem, hwidLimitSupportUrl, editsDropped } = await createProfile(item)
-  // The download above stays outside the lock, it can take long and changes nothing shared
+}
+
+export async function addProfileItem(item: Partial<ProfileItem>): Promise<void> {
+  // New imports have no id. A refresh can come from an old snapshot in the update queue.
+  const before = await withProfileLock(() => getProfileConfig())
+  const original = item.id ? before.items?.find((i) => i.id === item.id) : undefined
+  if (item.id && !original) return
+  const source = original ?? item
+  checkDuplicateUrl(before, source)
+
+  // Network requests stay outside the lock. No files are written until the item is rechecked.
+  const { item: newItem, data, css, hwidLimitSupportUrl } = await createProfile(source)
   await withProfileLock(async () => {
     const config = await getProfileConfig()
-    const isExisting = !!(await getProfileItem(newItem.id))
-    if (isExisting) {
+    // A removal, settings edit or another completed refresh invalidates the pending result.
+    if (config.items?.find((i) => i.id === newItem.id) !== original) return
+    checkDuplicateUrl(config, newItem)
+
+    let editsDropped = false
+    if (newItem.type === 'remote') {
+      editsDropped = !(await saveDownloadedProfile(newItem.id, data, !newItem.discardEdits))
+      if (css !== undefined) {
+        try {
+          newItem.customCss = await saveCustomCss(css, original?.customCss)
+        } catch {
+          // An optional theme must not prevent a subscription update.
+          newItem.customCss = original?.customCss
+        }
+      }
+    } else {
+      await writeProfileStr(newItem.id, data)
+    }
+
+    if (original) {
       await replaceProfileItem(newItem)
     } else {
       if (!config.items) config.items = []
@@ -154,7 +182,7 @@ export async function addProfileItem(item: Partial<ProfileItem>): Promise<void> 
       await saveProfileConfig(config)
     }
 
-    if (!isExisting || !config.current) {
+    if (!original || !config.current) {
       await switchCurrentProfile(newItem.id)
     } else if (config.current === newItem.id) {
       await enforceGlobalModeRestriction(newItem.id)
@@ -162,15 +190,11 @@ export async function addProfileItem(item: Partial<ProfileItem>): Promise<void> 
       await patchAppConfig({ customTheme: newItem.customCss || 'default.css' })
       mainWindow?.webContents.send('appConfigUpdated')
     }
-  })
 
-  // The profile is already saved at this point, the errors only report to the user
-  if (hwidLimitSupportUrl !== undefined) {
-    throw new Error(`HWID_LIMIT:${hwidLimitSupportUrl}`)
-  }
-  if (editsDropped) {
-    throw new ProfileEditsDroppedError(newItem.name)
-  }
+    // Only report warnings for downloads that actually made it to disk.
+    if (hwidLimitSupportUrl !== undefined) throw new Error(`HWID_LIMIT:${hwidLimitSupportUrl}`)
+    if (editsDropped) throw new ProfileEditsDroppedError(newItem.name)
+  })
 }
 
 export class ProfileEditsDroppedError extends Error {
@@ -300,10 +324,11 @@ async function downloadLogoAsBase64(
 // HWID limit while updating an existing subscription; the profile is still updated in that case.
 export async function createProfile(
   item: Partial<ProfileItem>
-): Promise<{ item: ProfileItem; hwidLimitSupportUrl?: string; editsDropped?: boolean }> {
-  const id = item.id || new Date().getTime().toString(16)
+): Promise<{ item: ProfileItem; data: string; css?: string; hwidLimitSupportUrl?: string }> {
+  const id = item.id || randomUUID()
   let hwidLimitSupportUrl: string | undefined
-  let editsDropped = false
+  let data = item.file ?? ''
+  let css: string | undefined
   const newItem = {
     id,
     name:
@@ -358,7 +383,7 @@ export async function createProfile(
         throw error
       }
 
-      let data: string = res.data
+      data = res.data
       const headers = res.headers
       const hwidLimitKey = Object.keys(headers).find((k) =>
         k.toLowerCase().endsWith('x-hwid-limit')
@@ -501,8 +526,7 @@ export async function createProfile(
             newItem.useProxy && mixedPort
               ? { protocol: 'http', host: '127.0.0.1', port: mixedPort }
               : undefined
-          const existingProfile = await getProfileItem(id)
-          newItem.customCss = await downloadCustomCss(cssUrl, proxyConfig, existingProfile?.customCss)
+          css = await downloadCustomCss(cssUrl, proxyConfig)
         } catch {
           // ignore css download failure
         }
@@ -518,16 +542,10 @@ export async function createProfile(
       } else {
         verifyProfileStr(data)
       }
-      editsDropped = !(await saveDownloadedProfile(id, data, !newItem.discardEdits))
-      break
-    }
-    case 'local': {
-      const data = item.file || ''
-      await writeProfileStr(id, data)
       break
     }
   }
-  return { item: newItem, hwidLimitSupportUrl, editsDropped }
+  return { item: newItem, data, css, hwidLimitSupportUrl }
 }
 
 function verifyProfileStr(data: string): void {
@@ -580,6 +598,13 @@ export async function getProfileParseStr(id: string | undefined): Promise<string
 // Saves the profile as the user edited it. A subscription also keeps what they changed in it, to be
 // laid over its next versions
 export async function setProfileStr(id: string, content: string): Promise<void> {
+  await withProfileLock(async () => {
+    if (!(await getProfileItem(id))) throw new Error('Profile not found')
+    await saveProfileEdits(id, content)
+  })
+}
+
+async function saveProfileEdits(id: string, content: string): Promise<void> {
   let base = await readProfileBase(id)
   if (base === undefined && (await getProfileItem(id))?.type === 'remote') {
     // Subscriptions downloaded by older versions have no base yet; it is the profile before this edit
@@ -705,7 +730,7 @@ async function writeProfileStr(id: string, content: string): Promise<void> {
     } catch {
       // fall back to restart
     }
-    await restartCore()
+    await restartCoreUntilUp()
   }
 }
 
@@ -783,8 +808,6 @@ export async function convertMrsRuleset(filePath: string, behavior: string): Pro
   const { exec } = await import('child_process')
   const { promisify } = await import('util')
   const execAsync = promisify(exec)
-  const { mihomoCorePath } = await import('../utils/dirs')
-  const { getAppConfig } = await import('./app')
   const { tmpdir } = await import('os')
   const { randomBytes } = await import('crypto')
   const { unlink } = await import('fs/promises')

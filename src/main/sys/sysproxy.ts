@@ -1,4 +1,4 @@
-import { getAppConfig } from '../config'
+import { getAppConfig } from '../config/app'
 import { getMixedPort } from '../core/factory'
 import { pacPort, startPacServer, stopPacServer } from '../resolve/server'
 import { promisify } from 'util'

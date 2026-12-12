@@ -110,8 +110,8 @@ const TrayMenuApp: React.FC = () => {
   const switchBlocked = !coreProblem && isConnectionSwitchBlocked(appConfig, mixedPort)
   const [switching, setSwitching] = useState<'connecting' | 'disconnecting' | null>(null)
   const [pendingProfile, setPendingProfile] = useState<string | null>(null)
-  const [testingGroups, setTestingGroups] = useState<ReadonlySet<string>>(new Set())
-  const [testingProxies, setTestingProxies] = useState<ReadonlySet<string>>(new Set())
+  const [testingGroups, setTestingGroups] = useState<ReadonlySet<string>>(() => new Set())
+  const [testingProxies, setTestingProxies] = useState<ReadonlySet<string>>(() => new Set())
   // A node's spinner goes away in the same render as its new number comes in
   const settleTested = useCallback(
     (names: string[]) => setTestingProxies((prev) => withoutItems(prev, names)),

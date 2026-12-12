@@ -68,7 +68,8 @@ async function initConfig(): Promise<void> {
   const configTasks: Promise<void>[] = []
 
   if (!existsSync(appConfigPath())) {
-    configTasks.push(writeFile(appConfigPath(), stringifyYaml(defaultConfig)))
+    // Recover a backup if the primary file disappeared during a previous update.
+    configTasks.push(patchAppConfig({}))
   }
   if (!existsSync(profileConfigPath())) {
     configTasks.push(writeFile(profileConfigPath(), stringifyYaml(defaultProfileConfig)))

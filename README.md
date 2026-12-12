@@ -23,8 +23,8 @@
 
 ### Requirements
 
-- **Node.js** >= 20.0.0
-- **pnpm** >= 9.0.0
+- **Node.js** 24 LTS
+- **pnpm** 10.33.0 (pinned in package.json)
 - **Git**
 
 ### Tech Stack
@@ -89,6 +89,26 @@ pnpm build:win nsis --x64
 pnpm build:mac pkg --arm64
 pnpm build:linux deb --x64
 ```
+
+### Quality checks
+
+To work on the renderer and tests without installing the proxy core, run
+`pnpm install --frozen-lockfile --ignore-scripts` and `pnpm exec install-electron`.
+Use a regular installation for the full application.
+
+| Command | Purpose |
+|---|---|
+| `pnpm test` | Run the Vitest regression suite |
+| `pnpm lint:check` | Check source, scripts and tests without rewriting files |
+| `pnpm check:cycles` | Report circular imports with dependency-cruiser |
+| `pnpm check:unused` | Check unused files and dependencies with Knip |
+| `pnpm build:app && pnpm test:electron` | Exercise the built preload and renderer in Electron using Playwright and a test main process |
+| `pnpm profile:renderer` | Build with React Profiler and record a Perfetto trace in `out/test-results/renderer.pftrace` |
+
+The Electron test uses temporary user data and fixture IPC responses. It exercises log updates and
+connection controls without launching Mihomo or modifying system settings. On headless Linux,
+use `xvfb-run -a pnpm test:electron` after the build. Rebuild with `pnpm build:app` after profiling
+to restore the normal renderer.
 
 ### Build Artifacts
 

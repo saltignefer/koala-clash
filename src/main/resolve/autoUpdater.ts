@@ -1,7 +1,7 @@
 import axios, { AxiosRequestConfig, CancelTokenSource } from 'axios'
 import { parseYaml } from '../utils/yaml'
 import { app, shell } from 'electron'
-import { getRuntimeConfig } from '../core/factory'
+import { getRuntimeConfig } from '../core/runtimeConfig'
 import { dataDir, exeDir, exePath, isPortable, logPath, resourcesFilesDir } from '../utils/dirs'
 import { copyFile, rm, writeFile, readFile } from 'fs/promises'
 import path from 'path'
@@ -12,7 +12,7 @@ import { createHash } from 'crypto'
 import { setNotQuitDialog, mainWindow } from '..'
 import { disableSysProxy } from '../sys/sysproxy'
 import { t } from '../utils/i18n'
-import { getAppConfig } from '../config'
+import { getAppConfig } from '../config/app'
 import { installAppUpdate } from '../service/api'
 
 let downloadCancelToken: CancelTokenSource | null = null
