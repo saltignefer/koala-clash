@@ -75,8 +75,8 @@ const handleIpcPayload = (payload: ControllerConnections): void => {
 
   for (const conn of incoming) {
     if (conn.metadata.type === 'Inner') {
-      conn.metadata.process = 'meow'
-      conn.metadata.processPath = 'meow'
+      conn.metadata.process = 'mihomo'
+      conn.metadata.processPath = 'mihomo'
     }
 
     const pre = previousActiveMap.get(conn.id)

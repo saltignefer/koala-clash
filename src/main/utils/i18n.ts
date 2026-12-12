@@ -120,6 +120,7 @@ const enUS: LocaleTranslations = {
     subscriptionFormatError:
       "The link didn't return a configuration. Check the link or contact your provider",
     corePathError: 'The core file was not found',
+    alphaCoreNotSupported: "The alpha core isn't available for this platform",
     windowsElevationFailed: "Couldn't get administrator rights: {{error}}",
     linuxElevationFailed: "Couldn't get administrator rights: {{error}}",
     macosElevationFailed: "Couldn't get administrator rights: {{error}}",
@@ -248,6 +249,7 @@ const ruRU: LocaleTranslations = {
     subscriptionFormatError:
       'По ссылке пришла не конфигурация. Проверьте ссылку или напишите в поддержку провайдера',
     corePathError: 'Не найден файл ядра',
+    alphaCoreNotSupported: 'Альфа-версия ядра недоступна для этой платформы',
     windowsElevationFailed: 'Не удалось получить права администратора: {{error}}',
     linuxElevationFailed: 'Не удалось получить права администратора: {{error}}',
     macosElevationFailed: 'Не удалось получить права администратора: {{error}}',

@@ -1,10 +1,11 @@
 import { ChildProcess, execFile, spawn } from 'child_process'
 import {
   dataDir,
+  hasCorePermission,
+  installedCores,
   logPath,
   mihomoCorePath,
   mihomoIpcPath,
-  setControllerOwner,
   mihomoProfileWorkDir,
   mihomoTestDir,
   mihomoWorkConfigPath,
@@ -12,7 +13,6 @@ import {
 } from '../utils/dirs'
 import { generateProfile } from './factory'
 import { getRuntimeConfig, getRuntimeConfigStr } from './runtimeConfig'
-import { identifyCore, matchesCore, stopParkedCore, type ParkedCore } from './parkedCore'
 import {
   configDigest,
   readStatusSession,
@@ -20,7 +20,7 @@ import {
   saveStatusSession
 } from './statusSession'
 import { isStopping, stopChildProcess } from './childLifecycle'
-import { getAppConfig } from '../config/app'
+import { getAppConfig, patchAppConfig } from '../config/app'
 import { getProfileConfig } from '../config/profileStore'
 import { getControledMihomoConfig, patchControledMihomoConfig } from '../config/controledMihomo'
 import { recoverDNS, setPublicDNS } from '../sys/dns'
@@ -34,10 +34,9 @@ import {
   stopMihomoLogs,
   applyLogLevel,
   setControllerViaService,
-  setControllerSecret,
-  reloadGeneratedProfile
+  mihomoUpgrade
 } from './mihomoApi'
-import { readFile, rm, writeFile } from 'fs/promises'
+import { lstat, readFile, rm, writeFile } from 'fs/promises'
 import { promisify } from 'util'
 import { mainWindow, showError } from '../windowState'
 import path from 'path'
@@ -53,6 +52,8 @@ import {
   test as testService,
   isServiceConnectionError,
   isServiceUnavailableError,
+  getInstalledCores as getServiceInstalledCores,
+  updateCore as updateServiceCore,
   type ServiceCore,
   type ServiceCoreEvent
 } from '../service/api'
@@ -60,96 +61,10 @@ import { serviceStatus } from '../service/manager'
 import { t } from '../utils/i18n'
 import { RotatingLog } from '../utils/logs'
 import { CoreError, getCoreState, reportCoreError, setCoreStatus } from './status'
+import { downloadAlphaCore } from './alphaCore'
 import { defaultTunConfig } from '../utils/template'
 
-import { meowArgs, needsRestart, startupSettings, waitForMeow } from './meow'
-
-let activeSettings: unknown[] | undefined
-let parked: ParkedCore | undefined
-let parkedWatch: NodeJS.Timeout | undefined
-let firstLaunch = true
-const nativeMenu = process.platform === 'darwin' && app.isPackaged
-
-// The native menu keeps no profile or controller credentials. Persist just enough
-// identity to reattach on wake, and only when the generated configuration matches.
-export async function parkForStatus(stillHidden: () => boolean): Promise<boolean> {
-  if (
-    !nativeMenu ||
-    coreStarting ||
-    serviceCoreBusy ||
-    getCoreState().status !== 'running' ||
-    !activeSettings
-  )
-    return false
-  const workDir = activeSettings[0] as string
-  const digest = configDigest(workDir, await getRuntimeConfigStr())
-  const pid = child?.process.pid
-  if (serviceCore) {
-    const info = await getServiceCoreStatus()
-    if (typeof info.pid !== 'number' || typeof info.start_time !== 'string') return false
-    await saveStatusSession(dataDir(), {
-      digest,
-      service: { pid: info.pid, start: info.start_time }
-    })
-  } else {
-    const local =
-      parked ?? (pid && (await identifyCore(pid, process.pid, mihomoCorePath(), workDir)))
-    if (!local || !(await matchesCore(local))) return false
-    await saveStatusSession(dataDir(), { digest, local })
-  }
-  if (
-    !stillHidden() ||
-    coreStarting ||
-    child?.process.pid !== pid ||
-    getCoreState().status !== 'running'
-  ) {
-    await removeStatusSession(dataDir())
-    return false
-  }
-  return true
-}
-
-async function resumeParked(
-  workDir: string,
-  viaService: boolean,
-  logLevel: LogLevel
-): Promise<boolean> {
-  const saved = await readStatusSession(dataDir())
-  if (!saved) return false
-  const sameConfig = saved.digest === configDigest(workDir, await getRuntimeConfigStr())
-  if (saved.local && saved.local.binary === mihomoCorePath() && (await matchesCore(saved.local))) {
-    parked = saved.local
-    if (!viaService && sameConfig) {
-      setControllerOwner(parked.owner)
-      try {
-        await waitForMeow(await getAxios(true), new AbortController().signal, 2000)
-        setCoreStatus('running')
-        markGroupsReady()
-        await startMihomoTraffic()
-        await startMihomoConnections()
-        startMihomoLogs(logLevel)
-        parkedWatch = setInterval(() => {
-          if (!parked) return
-          try {
-            process.kill(parked.pid, 0)
-          } catch {
-            void restartCore()
-          }
-        }, 5000)
-        return true
-      } catch {
-        // The original process will be stopped before a replacement starts.
-      }
-    }
-  } else if (saved.service && viaService && sameConfig) {
-    const info = await getServiceCoreStatus().catch(() => null)
-    if (info?.pid === saved.service.pid && info.start_time === saved.service.start) {
-      await launchServiceCore('meow', workDir, logLevel, true)
-      return true
-    }
-  }
-  return false
-}
+const ctlParam = process.platform === 'win32' ? '-ext-ctl-pipe' : '-ext-ctl-unix'
 
 // Shared by stdout, stderr and every restart, so one place tracks the size of the current file
 const coreLog = new RotatingLog()
@@ -161,6 +76,27 @@ const CORE_OUTPUT_TAIL = 20
 function isSpawnFailure(error: unknown): error is NodeJS.ErrnoException {
   const { code, syscall } = (error ?? {}) as NodeJS.ErrnoException
   return typeof code === 'string' && !!syscall?.startsWith('spawn')
+}
+
+class UserCancelledError extends Error {
+  constructor(message = t('tray.userCancelled')) {
+    super(message)
+    this.name = 'UserCancelledError'
+  }
+}
+
+function isUserCancelledError(error: unknown): boolean {
+  if (error instanceof UserCancelledError) {
+    return true
+  }
+  const errorMsg = error instanceof Error ? error.message : String(error)
+  return (
+    errorMsg.includes(t('tray.userCancelledCheck')) ||
+    errorMsg.includes('User canceled') ||
+    errorMsg.includes('(-128)') ||
+    errorMsg.includes('user cancelled') ||
+    errorMsg.includes('dismissed')
+  )
 }
 
 let networkDetectionTimer: NodeJS.Timeout | null = null
@@ -177,6 +113,17 @@ let retry = 10
 
 // The (re)start in flight, settled once its controller is up or the start has failed
 let coreStarting: Promise<unknown> | null = null
+
+// mihomo runs the post-up command once the whole config is applied: controller, listeners, TUN and
+// every proxy and rule provider loaded, so the groups are complete. Its output is discarded, so it
+// leaves a file behind instead. The file is named relative to the core's working directory: Go
+// quotes the command for cmd.exe in a way cmd.exe does not read, so a quoted path with spaces never
+// works on Windows. The command always exits 0, as a failing post-up stops the core.
+const CORE_READY_FILE = 'core-ready'
+const POST_UP_COMMAND =
+  process.platform === 'win32'
+    ? `type nul > ${CORE_READY_FILE} 2>nul & exit /b 0`
+    : `touch ${CORE_READY_FILE} 2>/dev/null; exit 0`
 
 // Settles once the core being started has complete groups, or its start failed
 let groupsReady: Promise<void> = Promise.resolve()
@@ -236,7 +183,12 @@ export function startCore(detached = false): Promise<Promise<void>[]> {
 }
 
 async function launchCore(detached = false): Promise<Promise<void>[]> {
-  const { diffWorkDir = false, corePermissionMode = 'elevated' } = await getAppConfig()
+  const {
+    core: selected,
+    diffWorkDir = false,
+    corePermissionMode = 'elevated'
+  } = await getAppConfig()
+  const core = selected === 'mihomo-alpha' ? selected : 'mihomo'
   const { current } = await getProfileConfig()
 
   // A detached core outlives the app, which the service does on its own for the core it runs
@@ -246,32 +198,44 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
     await runWithoutService()
   }
 
-  const corePath = mihomoCorePath()
-  if (!existsSync(corePath)) throw new CoreError('binary-missing', corePath)
-  if (
-    !viaService &&
-    process.platform !== 'win32' &&
-    (await getControledMihomoConfig()).tun?.enable
-  ) {
-    // An unprivileged Unix launch cannot own a TUN interface. Never run Meow setuid.
-    await patchControledMihomoConfig({ tun: { enable: false } })
-    mainWindow?.webContents.send('controledMihomoConfigUpdated')
+  // The service finds its cores itself, an alpha one possibly only in its own directory
+  let corePath = mihomoCorePath(core)
+  if (!viaService) {
+    // Older configs may name the removed system core or an alpha core this build left out
+    if (core !== 'mihomo' && !installedCores().includes(core)) {
+      if (!wantService) {
+        await patchAppConfig({ core: 'mihomo' })
+        return launchCore(detached)
+      }
+      // The service's alpha core is out of reach until it is back
+      corePath = mihomoCorePath('mihomo')
+    }
+    // An antivirus quarantining the binary leaves no other trace
+    if (!existsSync(corePath)) {
+      throw new CoreError('binary-missing', `${corePath}: ENOENT`)
+    }
   }
   const { tun } = await getControledMihomoConfig()
 
   const { logLevel } = await generateProfile().catch((e) => {
     throw new CoreError('config-invalid', e)
   })
-  await checkProfile(corePath)
-  const runtime = await getRuntimeConfig()
+  // Checked by a local binary of the core; one only the service has reports errors as it starts
+  const testCorePath = viaService ? mihomoCorePath(core) : corePath
+  if (existsSync(testCorePath)) await checkProfile(testCorePath)
   const workDir = diffWorkDir ? mihomoProfileWorkDir(current) : mihomoWorkDir()
-  const settings = startupSettings(workDir, runtime)
-  setControllerSecret(runtime?.secret ?? '')
-  if (nativeMenu && firstLaunch && !detached) {
-    firstLaunch = false
-    if (await resumeParked(workDir, viaService, logLevel)) {
-      activeSettings = settings
-      return [Promise.resolve()]
+  if (viaService && !serviceCore && !child && nativeMenu) {
+    const saved = await readStatusSession(dataDir())
+    if (
+      saved?.core === core &&
+      saved.digest === configDigest(workDir, await getRuntimeConfigStr())
+    ) {
+      const status = await getServiceCoreStatus().catch(() => null)
+      if (status?.pid === saved.pid && status.start_time === saved.start) {
+        const started = await launchServiceCore(core, workDir, logLevel, true)
+        await removeStatusSession(dataDir()).catch(() => {})
+        return started
+      }
     }
   }
   await stopCore()
@@ -285,21 +249,41 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
     }
   }
   if (viaService) {
-    const result = await launchServiceCore('meow', workDir, logLevel)
-    activeSettings = settings
-    return result
+    return launchServiceCore(core, workDir, logLevel)
   }
-  const launched = spawn(corePath, meowArgs(workDir, mihomoIpcPath()), {
-    cwd: workDir,
-    detached: detached || nativeMenu,
-    stdio: detached ? 'ignore' : undefined,
-    env: { PATH: process.env.PATH }
-  })
+  // The post-up command writes it relative to the core's working directory
+  const readyFile = path.join(workDir, CORE_READY_FILE)
+  if (!detached) {
+    await rm(readyFile, { force: true })
+  }
+  const env = {
+    PATH: process.env.PATH
+  }
+  const launched = spawn(
+    corePath,
+    [
+      '-d',
+      workDir,
+      ctlParam,
+      mihomoIpcPath(),
+      // A detached core is left running on quit, nobody waits for it to be ready
+      ...(detached ? [] : ['-post-up', POST_UP_COMMAND])
+    ],
+    {
+      // The core resolves its own paths against -d, so this only places the ready file
+      cwd: workDir,
+      detached: detached,
+      stdio: detached ? 'ignore' : undefined,
+      env: env
+    }
+  )
   const local: LocalCore = { process: launched, startup: coreStarting }
   child = local
   if (detached) {
     launched.unref()
-    return []
+    return new Promise((resolve) => {
+      resolve([new Promise(() => {})])
+    })
   }
   setCoreStatus('starting')
   const outputTail: string[] = []
@@ -315,14 +299,10 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
   return new Promise((resolve, reject) => {
     let ready = false
     const isCurrent = (): boolean => child === local && !isStopping(launched)
-    const abort = new AbortController()
-    local.cancelStart = () => {
-      abort.abort()
-      resolve([])
-    }
+    // A stop may time out without a close event while the controller is still starting.
+    local.cancelStart = () => resolve([])
     launched.on('error', (error) => {
       if (!isCurrent()) return
-      abort.abort()
       reject(isSpawnFailure(error) ? new CoreError('binary-missing', error) : error)
     })
     launched.on('close', async (code, signal) => {
@@ -334,7 +314,6 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
       )
       // Exiting before the controller came up would fail the same way on every retry
       if (!ready) {
-        abort.abort()
         reject(failure)
         return
       }
@@ -347,20 +326,94 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
         reportCoreError(failure)
       }
     })
-    const connect = async (): Promise<void> => {
-      const client = await getAxios(true)
-      await waitForMeow(client, abort.signal)
-      if (!isCurrent() || abort.signal.aborted) return
-      ready = true
-      local.cancelStart = undefined
-      activeSettings = settings
-      setCoreStatus('running')
-      markGroupsReady()
-      mainWindow?.webContents.send('groupsUpdated')
-      mainWindow?.webContents.send('rulesUpdated')
-      const subscribe = async (): Promise<void> => {
-        await applyLogLevel(logLevel).catch(() => {})
-        if (!isCurrent()) return
+    // Matched by whole lines: a chunk can end mid-line, and one chunk often carries several stages
+    // at once, as the rest of the config comes up within milliseconds of the controller
+    let pendingOutput = ''
+    // Kept from the first line on: the controller starts in parallel with the rest of the config,
+    // so this can come before the line that says it is listening
+    let sawTunPermissionError = false
+    let checkTun: (() => void) | null = null
+    launched.stdout?.on('data', async (data) => {
+      if (!isCurrent()) return
+      const text = pendingOutput + data.toString()
+      const end = text.lastIndexOf('\n') + 1
+      pendingOutput = text.slice(end)
+      const str = text.slice(0, end)
+      if (!str) return
+      if (
+        str.includes(
+          'Start TUN listening error: configure tun interface: Connect: operation not permitted'
+        )
+      ) {
+        sawTunPermissionError = true
+      }
+      if (
+        (process.platform !== 'win32' && str.includes('External controller unix listen error')) ||
+        (process.platform === 'win32' && str.includes('External controller pipe listen error'))
+      ) {
+        reject(`${t('tray.controllerListenError')}:\n${str}`)
+      }
+
+      if (process.platform === 'win32' && str.includes('updater: finished')) {
+        await runCore(() => stopCore(true))
+        return
+      }
+
+      const controllerUp =
+        (process.platform !== 'win32' && str.includes('RESTful API unix listening at')) ||
+        (process.platform === 'win32' && str.includes('RESTful API pipe listening at'))
+      if (controllerUp) {
+        ready = true
+        local.cancelStart = undefined
+        setCoreStatus('running')
+        resolve([
+          new Promise<void>((resolve, reject) => {
+            let done = false
+            let tunHandled = false
+
+            const finish = async (): Promise<void> => {
+              if (done) return
+              done = true
+              markGroupsReady()
+              mainWindow?.webContents.send('groupsUpdated')
+              mainWindow?.webContents.send('rulesUpdated')
+              await new Promise((r) => setTimeout(r, 100))
+              if (isCurrent()) await applyLogLevel(logLevel).catch(() => {})
+              resolve()
+            }
+
+            checkTun = (): void => {
+              if (!sawTunPermissionError || tunHandled) return
+              tunHandled = true
+              patchControledMihomoConfig({ tun: { enable: false } })
+              mainWindow?.webContents.send('controledMihomoConfigUpdated')
+              ipcMain.emit('updateTrayMenu')
+              reject(t('tray.tunStartFailed'))
+            }
+
+            const since = Date.now()
+            const poll = setInterval(() => {
+              const exited = launched.exitCode !== null || launched.signalCode !== null
+              // Providers fetched for the first time can take this long; past it the groups are
+              // shown as they are
+              const tooLong = Date.now() - since > 60_000
+              if (exited || !isCurrent()) {
+                clearInterval(poll)
+                resolve()
+                return
+              }
+              if (tooLong || existsSync(readyFile)) {
+                clearInterval(poll)
+                rm(readyFile, { force: true }).catch(() => {})
+                finish()
+              }
+            }, 20)
+          })
+        ])
+      }
+      // Also runs for the chunk that brought the controller up, and for what came before it
+      checkTun?.()
+      if (controllerUp) {
         await startMihomoTraffic()
         if (!isCurrent()) return
         await startMihomoConnections()
@@ -368,35 +421,52 @@ async function launchCore(detached = false): Promise<Promise<void>[]> {
         startMihomoLogs(logLevel)
         retry = 10
       }
-      resolve([subscribe()])
-    }
-    void connect().catch(async (error) => {
-      if (!isCurrent() || abort.signal.aborted) return
-      local.cancelStart = undefined
-      await stopChildProcess(launched, logManager)
-      if (child === local) child = undefined
-      reject(new CoreError('crashed', error))
     })
   })
 }
 
-// A different listener set requires a new process. A rules-only edit keeps active connections.
-export async function mihomoHotReloadConfig(): Promise<void> {
-  const { logLevel } = await generateProfile().catch((error) => {
-    const failure = new CoreError('config-invalid', error)
-    reportCoreError(failure)
-    throw failure
+// Only the service owns a core that can safely outlive the UI. Locally launched
+// Mihomo writes to Electron's stdout pipe and may exit with SIGPIPE if it closes.
+const nativeMenu = process.platform === 'darwin' && app.isPackaged
+let serviceLaunch: { core: ServiceCore; workDir: string } | undefined
+
+export async function parkForStatus(stillHidden: () => boolean): Promise<boolean> {
+  const launch = serviceLaunch
+  const eligible = (): boolean =>
+    nativeMenu &&
+    !!launch &&
+    serviceCore &&
+    serviceLaunch === launch &&
+    !serviceCoreBusy &&
+    !coreStarting &&
+    !serviceLostTimer &&
+    getCoreState().status === 'running' &&
+    stillHidden()
+  if (!launch || !eligible()) return false
+  const { pid, start_time } = await getServiceCoreStatus()
+  if (
+    typeof pid !== 'number' ||
+    !Number.isSafeInteger(pid) ||
+    pid <= 0 ||
+    typeof start_time !== 'string' ||
+    !start_time
+  )
+    return false
+  await saveStatusSession(dataDir(), {
+    core: launch.core,
+    pid,
+    start: start_time,
+    digest: configDigest(launch.workDir, await getRuntimeConfigStr())
   })
-  const { current } = await getProfileConfig()
-  const { diffWorkDir } = await getAppConfig()
-  const workDir = diffWorkDir ? mihomoProfileWorkDir(current) : mihomoWorkDir()
-  const next = startupSettings(workDir, await getRuntimeConfig())
-  if (!activeSettings || needsRestart(activeSettings, next)) {
-    const started = await startCore()
-    await Promise.all(started)
-    return
-  }
-  await reloadGeneratedProfile(path.join(workDir, 'config.yaml'), logLevel)
+  if (eligible()) return true
+  await removeStatusSession(dataDir())
+  return false
+}
+
+export async function quitFromStatus(): Promise<void> {
+  await triggerSysProxy(false, false).catch(() => {})
+  await stopCore()
+  app.exit()
 }
 
 // The running core was started by the service, which keeps it running and restarts it on a crash
@@ -440,8 +510,7 @@ async function serviceAvailable(): Promise<boolean> {
 // Without the service the core runs with the app's own rights, which are not enough for TUN
 async function runWithoutService(): Promise<void> {
   const { tun } = await getControledMihomoConfig()
-  const wasEnabled = !!tun?.enable
-  if (wasEnabled) {
+  if (tun?.enable) {
     await patchControledMihomoConfig({ tun: { enable: false } })
     mainWindow?.webContents.send('controledMihomoConfigUpdated')
     ipcMain.emit('updateTrayMenu')
@@ -451,7 +520,7 @@ async function runWithoutService(): Promise<void> {
   serviceFallbackNotified = true
   new Notification({
     title: t('notification.serviceUnavailable'),
-    body: wasEnabled
+    body: tun?.enable
       ? t('notification.serviceUnavailableTunOff')
       : t('notification.serviceUnavailableBody')
   }).show()
@@ -471,13 +540,14 @@ async function launchServiceCore(
       onDisconnect: handleServiceLost
     })
     // Returns once the core has applied the whole config, providers included
-    if (!reconnect)
+    if (!reconnect) {
       await startServiceCore({
         core,
-        // The service adds its own private controller endpoint.
+        // The service adds the controller and its own post-up hook
         args: ['-d', workDir],
         max_log_file_size_mb: 20
       })
+    }
   } catch (error) {
     serviceCoreEvents.stop()
     throw new CoreError('crashed', error)
@@ -485,6 +555,7 @@ async function launchServiceCore(
     serviceCoreBusy = false
   }
   serviceCore = true
+  serviceLaunch = { core, workDir }
   serviceFallbackNotified = false
   serviceCoreLogLevel = logLevel
   await logManager(reconnect ? 'Reconnected to service core' : 'Core started by the service')
@@ -495,7 +566,7 @@ async function launchServiceCore(
 // Reconnects the app to a core the service (re)started
 async function resumeServiceCore(): Promise<void> {
   setControllerViaService(true)
-  await waitForMeow(await getAxios(true), new AbortController().signal)
+  await getAxios(true).catch(() => {})
   setCoreStatus('running')
   markGroupsReady()
   mainWindow?.webContents.send('groupsUpdated')
@@ -590,6 +661,7 @@ async function stopServiceCore(): Promise<void> {
     serviceCoreBusy = false
   }
   serviceCore = false
+  serviceLaunch = undefined
   setControllerViaService(false)
 }
 
@@ -614,25 +686,16 @@ export async function stopCore(force = false): Promise<void> {
     await stopServiceCore()
   }
 
-  if (parkedWatch) clearInterval(parkedWatch)
-  parkedWatch = undefined
-  if (parked) {
-    await stopParkedCore(parked)
-    parked = undefined
-    setControllerOwner(process.pid)
-  }
-  if (nativeMenu) await removeStatusSession(dataDir())
+  if (nativeMenu) await removeStatusSession(dataDir()).catch(() => {})
   if (child) {
     const stopping = child
-    const stopped = stopChildProcess(stopping.process, logManager)
+    await stopChildProcess(stopping.process, logManager)
     stopping.cancelStart?.()
-    await stopped
     if (child !== stopping) return
     // A replacement launch owns pending group requests until it becomes ready.
     if (!coreStarting || coreStarting === stopping.startup) markGroupsReady()
     child = undefined
   }
-  activeSettings = undefined
   setCoreStatus('stopped')
 
   await getAxios(true).catch(() => {})
@@ -685,12 +748,47 @@ export async function restartCore(): Promise<void> {
   await runCore(() => stopCore())
 }
 
-export async function quitFromStatus(): Promise<void> {
-  const saved = await readStatusSession(dataDir())
-  if (saved?.local?.binary === mihomoCorePath()) parked = saved.local
-  await triggerSysProxy(false, false).catch(() => {})
-  await stopCore()
-  app.exit()
+// The core's mixed port, which updates reach GitHub through
+async function updateProxyPort(): Promise<number> {
+  return (await getRuntimeConfig())?.['mixed-port'] ?? 0
+}
+
+// With the service, it fetches the core into a directory only it can write to, and the core is
+// restarted on it. Otherwise mihomo replaces its own binary.
+export async function upgradeCore(): Promise<void> {
+  if (!serviceCore) {
+    await mihomoUpgrade()
+    return
+  }
+  const { core = 'mihomo' } = await getAppConfig()
+  const { updated } = await updateServiceCore(core, await updateProxyPort())
+  if (!updated) throw new Error('already using latest version')
+  await restartCore()
+}
+
+// Into the service's directory when the core runs with it, else into the app's data directory
+export async function downloadAlpha(): Promise<void> {
+  const { corePermissionMode = 'elevated' } = await getAppConfig()
+  if (corePermissionMode === 'service') {
+    try {
+      await updateServiceCore('mihomo-alpha', await updateProxyPort())
+      return
+    } catch (error) {
+      if (!isServiceUnavailableError(error)) throw error
+    }
+  }
+  await downloadAlphaCore()
+}
+
+// Those the app has, and with the service also those it downloaded itself
+export async function listInstalledCores(): Promise<AppConfig['core'][]> {
+  const local = installedCores()
+  const { corePermissionMode = 'elevated' } = await getAppConfig()
+  if (corePermissionMode !== 'service') return local
+  const remote = await getServiceInstalledCores().catch(() => ({}))
+  return (['mihomo', 'mihomo-alpha'] as const).filter(
+    (core) => local.includes(core) || core in remote
+  )
 }
 
 export async function keepCoreAlive(): Promise<void> {
@@ -720,28 +818,112 @@ async function checkProfile(corePath?: string): Promise<void> {
   )
 }
 
-// Report Meow's validation error without interpreting its tracing log format.
+// Throws a 'config-invalid' CoreError with mihomo's reasons when it rejects the config
 export async function testConfigFile(configPath: string, testCorePath?: string): Promise<void> {
-  const corePath = testCorePath ?? mihomoCorePath()
+  const { core = 'mihomo' } = await getAppConfig()
+  const corePath = testCorePath ?? mihomoCorePath(core)
   const execFilePromise = promisify(execFile)
   const env = {
     PATH: process.env.PATH
   }
   try {
-    await execFilePromise(
-      corePath,
-      ['-t', '-f', configPath, '-d', mihomoTestDir(), '--no-external-plugins'],
-      { env, timeout: 30000 }
-    )
+    await execFilePromise(corePath, ['-t', '-f', configPath, '-d', mihomoTestDir()], { env })
   } catch (error) {
     // The promisified execFile attaches stdout even when the binary never ran
     if (isSpawnFailure(error)) {
       throw new CoreError('binary-missing', error)
     }
     const { stdout = '', stderr = '' } = error as { stdout?: string; stderr?: string }
-    const message = (stderr || stdout).trim().split('\n').at(-1)
-    throw new CoreError('config-invalid', message || error)
+    const errorLines = `${stdout}\n${stderr}`
+      .split('\n')
+      .filter((line) => /level=(error|fatal)/.test(line))
+      .map((line) => line.split(/level=(?:error|fatal)/)[1].trim())
+    if (errorLines.length > 0) {
+      throw new CoreError('config-invalid', errorLines.join('\n'))
+    }
+    throw error
   }
+}
+
+export async function manualGrantCorePermition(
+  cores?: ('mihomo' | 'mihomo-alpha')[]
+): Promise<void> {
+  const execFilePromise = promisify(execFile)
+
+  const grantPermission = async (coreName: 'mihomo' | 'mihomo-alpha'): Promise<void> => {
+    const corePath = mihomoCorePath(coreName)
+    try {
+      if (process.platform === 'darwin') {
+        const escapedPath = corePath.replace(/"/g, '\\"')
+        const shell = `chown root:admin \\"${escapedPath}\\" && chmod +sx \\"${escapedPath}\\"`
+        const command = `do shell script "${shell}" with administrator privileges`
+        await execFilePromise('osascript', ['-e', command])
+      }
+      if (process.platform === 'linux') {
+        await execFilePromise('pkexec', [
+          'bash',
+          '-c',
+          `chown root:root "${corePath}" && chmod +sx "${corePath}"`
+        ])
+      }
+    } catch (error) {
+      if (isUserCancelledError(error)) {
+        throw new UserCancelledError()
+      }
+      throw error
+    }
+  }
+
+  const targetCores = cores || installedCores()
+  await Promise.all(targetCores.map((core) => grantPermission(core)))
+}
+
+export async function checkCorePermission(): Promise<{ mihomo: boolean; 'mihomo-alpha': boolean }> {
+  const checkPermission = async (coreName: 'mihomo' | 'mihomo-alpha'): Promise<boolean> => {
+    if (process.platform === 'win32') return false
+    try {
+      return hasCorePermission((await lstat(mihomoCorePath(coreName))).mode)
+    } catch {
+      return false
+    }
+  }
+
+  const [mihomoPermission, mihomoAlphaPermission] = await Promise.all([
+    checkPermission('mihomo'),
+    checkPermission('mihomo-alpha')
+  ])
+
+  return {
+    mihomo: mihomoPermission,
+    'mihomo-alpha': mihomoAlphaPermission
+  }
+}
+
+export async function revokeCorePermission(cores?: ('mihomo' | 'mihomo-alpha')[]): Promise<void> {
+  const execFilePromise = promisify(execFile)
+
+  const revokePermission = async (coreName: 'mihomo' | 'mihomo-alpha'): Promise<void> => {
+    const corePath = mihomoCorePath(coreName)
+    try {
+      if (process.platform === 'darwin') {
+        const escapedPath = corePath.replace(/"/g, '\\"')
+        const shell = `chmod a-s \\"${escapedPath}\\"`
+        const command = `do shell script "${shell}" with administrator privileges`
+        await execFilePromise('osascript', ['-e', command])
+      }
+      if (process.platform === 'linux') {
+        await execFilePromise('pkexec', ['bash', '-c', `chmod a-s "${corePath}"`])
+      }
+    } catch (error) {
+      if (isUserCancelledError(error)) {
+        throw new UserCancelledError()
+      }
+      throw error
+    }
+  }
+
+  const targetCores = cores || installedCores()
+  await Promise.all(targetCores.map((core) => revokePermission(core)))
 }
 
 export async function startNetworkDetection(): Promise<void> {

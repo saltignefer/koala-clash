@@ -10,9 +10,9 @@ import {
 } from '../utils/dirs'
 import { mkdir, readFile, rm, writeFile } from 'fs/promises'
 import { randomUUID } from 'crypto'
-import { restartCore, testConfigFile, waitForCoreStart, mihomoHotReloadConfig } from '../core/manager'
+import { restartCore, testConfigFile, waitForCoreStart } from '../core/manager'
 import { getRuntimeConfig } from '../core/runtimeConfig'
-import { isConfigRejection } from '../core/mihomoApi'
+import { isConfigRejection, mihomoHotReloadConfig } from '../core/mihomoApi'
 import { CoreError, getCoreState } from '../core/status'
 import { getAppConfig, patchAppConfig } from './app'
 import { getControledMihomoConfig, patchControledMihomoConfig } from './controledMihomo'
@@ -776,8 +776,8 @@ export async function convertMrsRuleset(filePath: string, behavior: string): Pro
   const { randomBytes } = await import('crypto')
   const { unlink } = await import('fs/promises')
 
-  const corePath = mihomoCorePath()
-  const { diffWorkDir = false } = await getAppConfig()
+  const { core = 'mihomo', diffWorkDir = false } = await getAppConfig()
+  const corePath = mihomoCorePath(core)
   const { current } = await getProfileConfig()
   let fullPath: string
   if (isAbsolutePath(filePath)) {

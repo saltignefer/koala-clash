@@ -132,14 +132,6 @@ async function migration(): Promise<void> {
     }
   }
 
-  // Old builds used the MetaDB database. Only migrate the old built-in URL.
-  const oldMmdb = 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb'
-  if (mihomoConfig['geox-url']?.mmdb === oldMmdb) {
-    mihomoConfigPatch['geox-url'] = {
-      ...mihomoConfig['geox-url'],
-      mmdb: defaultControledMihomoConfig['geox-url']!.mmdb
-    }
-  }
   // Remove deprecated settings.
   if (mihomoConfig['external-controller-pipe' as keyof MihomoConfig]) {
     mihomoConfigPatch['external-controller-pipe' as keyof MihomoConfig] = undefined as never
@@ -163,14 +155,8 @@ async function migration(): Promise<void> {
   }
 
   const appConfigPatch: Partial<AppConfig> = {}
-  // The service is the Unix TUN backend. A migrated desktop should never try to
-  // execute a downloaded core or run a root-owned controller from the UI.
-  if (appConfig.core !== 'meow') {
-    appConfigPatch.core = 'meow'
-    if (process.platform !== 'win32' && appConfig.corePermissionMode !== 'service') {
-      appConfigPatch.mainSwitchMode = 'sysproxy'
-    }
-  }
+  // Keep the user's profiles and rules when returning from an experimental engine.
+  if ((appConfig.core as string) === 'meow') appConfigPatch.core = 'mihomo'
 
   for (const key in defaultConfig) {
     if (!(key in appConfig) && defaultConfig[key as keyof AppConfig] !== undefined) {

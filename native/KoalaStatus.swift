@@ -78,7 +78,7 @@ private struct Host {
 private final class Status: NSObject, NSApplicationDelegate {
     let host: Host
     let russian = CommandLine.arguments[3].lowercased().hasPrefix("ru")
-    let title = "Koala Clash · meow-rs"
+    let title = "Koala Clash · Mihomo"
     let menu = NSMenu()
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var parentExit: DispatchSourceProcess?

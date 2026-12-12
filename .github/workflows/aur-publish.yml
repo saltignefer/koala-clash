@@ -115,10 +115,16 @@ jobs:
 
           # The package repacks the .deb without its maintainer scripts, so package() and the
           # scriptlet do their work. Written on every publish to match what the release ships.
+          # package() sets the setuid bit postinst would, on the alpha core only if the build opted
+          # into it: makepkg runs it under bash -e, and a chmod of a missing file fails the install
           cat > /tmp/aur-package-fn << 'PKGEOF'
           package() {
               cd "$srcdir"
               cp -R usr opt "$pkgdir"
+              chmod +sx "$pkgdir/opt/Koala.Clash/resources/sidecar/mihomo"
+              if [ -f "$pkgdir/opt/Koala.Clash/resources/sidecar/mihomo-alpha" ]; then
+                  chmod +sx "$pkgdir/opt/Koala.Clash/resources/sidecar/mihomo-alpha"
+              fi
           }
           PKGEOF
           awk -v fn=/tmp/aur-package-fn '

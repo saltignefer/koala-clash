@@ -1,26 +1,12 @@
-import {
-  mihomoHotReloadConfig,
-  testServiceConnection,
-  triggerSysProxy,
-  updateTrayIcon
-} from '@renderer/utils/ipc'
-import { platform } from '@renderer/utils/init'
+import { mihomoHotReloadConfig, triggerSysProxy, updateTrayIcon } from '@renderer/utils/ipc'
 
 interface ConnectionDeps {
   appConfig?: AppConfig
   controledMihomoConfig?: Partial<MihomoConfig>
   // the port that applies (useMixedPort), undefined while unknown
   mixedPort: number | undefined
-  onTunUnavailable: () => void | Promise<void>
   patchAppConfig: (value: Partial<AppConfig>) => Promise<void>
   patchControledMihomoConfig: (value: Partial<MihomoConfig>) => Promise<void>
-}
-
-// Check on demand instead of polling a privileged service while the UI is idle.
-export async function canEnableTun(appConfig: AppConfig | undefined): Promise<boolean> {
-  if (platform === 'win32') return true
-  if (appConfig?.corePermissionMode !== 'service') return false
-  return testServiceConnection().catch(() => false)
 }
 
 // Traffic goes through the app while either TUN or the system proxy mode is on
@@ -60,7 +46,6 @@ export async function setConnectionEnabled(enable: boolean, deps: ConnectionDeps
 
   if (enable) {
     if (mainSwitchMode === 'tun') {
-      if (!(await canEnableTun(appConfig))) return deps.onTunUnavailable()
       await patchControledMihomoConfig({ tun: { enable: true } })
       await mihomoHotReloadConfig()
     } else {

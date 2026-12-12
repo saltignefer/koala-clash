@@ -190,7 +190,6 @@ const TrayMenuApp: React.FC = () => {
         appConfig,
         controledMihomoConfig,
         mixedPort,
-        onTunUnavailable: openMainWindow,
         patchAppConfig,
         patchControledMihomoConfig
       })

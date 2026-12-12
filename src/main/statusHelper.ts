@@ -2,8 +2,9 @@ import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { app } from 'electron'
 
-// These features are hosted by Electron, not by the native menu or Meow.
+// These features are hosted by Electron, not by the native menu or Mihomo.
 export function canUseStatus(config: AppConfig, profiles: ProfileConfig): boolean {
+  if (config.corePermissionMode !== 'service') return false
   if (config.disableTray || config.sysProxy.mode === 'auto' || config.networkDetection) return false
   if (Object.entries(config).some(([name, value]) => name.endsWith('Shortcut') && value)) {
     return false

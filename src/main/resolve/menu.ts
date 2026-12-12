@@ -172,13 +172,13 @@ export async function createApplicationMenu(): Promise<void> {
         {
           label: t('menu.learnMore'),
           click: () => {
-            shell.openExternal('https://github.com/saltignefer/koala-clash')
+            shell.openExternal('https://github.com/coolcoala/koala-clash')
           }
         },
         {
           label: t('menu.reportIssue'),
           click: () => {
-            shell.openExternal('https://github.com/saltignefer/koala-clash/issues')
+            shell.openExternal('https://github.com/coolcoala/koala-clash/issues')
           }
         },
         { type: 'separator' },

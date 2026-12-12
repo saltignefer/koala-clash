@@ -21,7 +21,7 @@ type PingDisplay = 'ping' | 'indicator'
 type TrayClickAction = 'menu' | 'window' | 'connect'
 
 interface AppConfig {
-  core: 'meow'
+  core: 'mihomo' | 'mihomo-alpha'
   corePermissionMode?: 'elevated' | 'service'
   // Set once 1.7.0 has moved Windows to the service, so a user can switch back for good
   serviceModeMigrated?: boolean

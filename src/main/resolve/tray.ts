@@ -13,6 +13,7 @@ import pngIconOff from '../../../resources/icon_off.png?asset'
 import macIconOn from '../../../resources/icon_on_mac.png?asset'
 import macIconOff from '../../../resources/icon_off_mac.png?asset'
 import {
+  mihomoHotReloadConfig,
   mihomoChangeProxy,
   mihomoCloseAllConnections,
   mihomoGroups,
@@ -31,7 +32,7 @@ import {
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, screen, Tray } from 'electron'
 import { release } from 'os'
 import { triggerSysProxy } from '../sys/sysproxy'
-import { quitWithoutCore, mihomoHotReloadConfig } from '../core/manager'
+import { quitWithoutCore } from '../core/manager'
 import { getCoreState } from '../core/status'
 import { getMixedPort } from '../core/factory'
 import { is } from '@electron-toolkit/utils'

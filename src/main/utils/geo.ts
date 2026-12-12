@@ -3,7 +3,7 @@ import { copyFile, link, rename, rm, stat } from 'fs/promises'
 import path from 'path'
 import { mihomoWorkDir } from './dirs'
 
-export const GEO_FILES = ['country.mmdb', 'geosite.dat', 'ASN.mmdb']
+export const GEO_FILES = ['country.mmdb', 'geoip.dat', 'geosite.dat', 'ASN.mmdb']
 
 // mihomo takes country.mmdb ahead of geoip.metadb, so a metadb next to it is never read
 export async function removeUnusedMetadb(dir: string): Promise<void> {

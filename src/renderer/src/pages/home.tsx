@@ -236,10 +236,6 @@ const Home: React.FC = () => {
         appConfig,
         controledMihomoConfig,
         mixedPort,
-        onTunUnavailable: () => {
-          toast.error(t('settings.core.serviceRequired'))
-          navigate('/settings/core')
-        },
         patchAppConfig,
         patchControledMihomoConfig
       })

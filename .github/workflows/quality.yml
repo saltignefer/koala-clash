@@ -19,10 +19,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      # The integration test starts the pinned core on an isolated local socket.
+      # Only the core is needed for IPC tests. Skip installer resources.
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run install-electron
-      - run: node --input-type=module -e "import { prepareMeow } from './scripts/meow.mjs'; await prepareMeow(process.platform, process.arch)"
+      - run: node scripts/prepare.mjs --core-only
       - run: bun run typecheck
       - run: bun run test
       - if: runner.os == 'Linux'

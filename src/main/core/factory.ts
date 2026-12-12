@@ -24,6 +24,7 @@ let lastMixedPort: number | undefined
 
 const LOG_LEVELS: readonly LogLevel[] = ['silent', 'error', 'warning', 'info', 'debug']
 
+const STDOUT_PARSEABLE_LOG_LEVELS: readonly LogLevel[] = ['info', 'debug']
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -319,6 +320,11 @@ async function buildProfile(): Promise<{ logLevel: LogLevel }> {
 }
 
 async function cleanProfile(profile: MihomoConfig): Promise<void> {
+  // The startup listener needs Mihomo's readiness message. Restore the configured level afterwards.
+  if (!STDOUT_PARSEABLE_LOG_LEVELS.includes(profile['log-level'])) {
+    profile['log-level'] = 'info'
+  }
+
   configureLanSettings(profile)
   cleanBooleanConfigs(profile)
   cleanNumberConfigs(profile)

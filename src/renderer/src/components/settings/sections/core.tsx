@@ -2,7 +2,9 @@ import React, { useState } from 'react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
-import meow from '../../../../../shared/meow.json'
+import { CloudDownload, Download } from 'lucide-react'
+import { Button } from '@renderer/components/ui/button'
+import { Spinner } from '@renderer/components/ui/spinner'
 import {
   Select,
   SelectContent,
@@ -16,16 +18,22 @@ import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-c
 import { platform } from '@renderer/utils/init'
 import {
   checkAutoRun,
+  checkCorePermission,
   checkElevateTask,
   deleteElevateTask,
+  downloadAlphaCore,
   enableAutoRun,
   getEffectiveLogLevel,
+  installedCores,
   isPortable,
+  manualGrantCorePermition,
   mihomoApplyLogLevel,
+  mihomoUpgrade,
   mihomoVersion,
   notDialogQuit,
   relaunchApp,
   restartCore,
+  revokeCorePermission,
   serviceStatus
 } from '@renderer/utils/ipc'
 import {
@@ -41,7 +49,7 @@ import {
   useGoToSetting,
   useIntParser
 } from '../ui'
-import { ServiceRow, TaskRow } from './core-rights'
+import { RightsRows, ServiceRow, TaskRow } from './core-rights'
 
 const isWin = platform === 'win32'
 const LOG_LEVELS: LogLevel[] = ['silent', 'error', 'warning', 'info', 'debug']
@@ -52,6 +60,7 @@ const CoreSection: React.FC = () => {
   const { appConfig, patchAppConfig } = useAppConfig()
   const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
   const {
+    core = 'mihomo',
     maxLogDays = 7,
     corePermissionMode = 'elevated',
     customLogLevel = false,
@@ -59,14 +68,20 @@ const CoreSection: React.FC = () => {
   } = appConfig || {}
   const { ipv6 = false, 'log-level': controledLogLevel = 'info' } = controledMihomoConfig || {}
 
-  const { data: version } = useSWR('mihomoVersion', mihomoVersion)
+  const { data: version, mutate: mutateVersion } = useSWR('mihomoVersion', mihomoVersion)
+  const { data: cores, mutate: mutateCores } = useSWR('installedCores', installedCores)
   const { data: logLevelInfo, mutate: mutateLogLevel } = useSWR(
     'getEffectiveLogLevel',
     getEffectiveLogLevel
   )
+  // Windows keeps the rights in a scheduled task, macOS and Linux on each core build
   const { data: taskCreated, mutate: mutateTask } = useSWR(
     isWin ? 'checkElevateTask' : null,
     checkElevateTask
+  )
+  const { data: coreRights, mutate: mutateRights } = useSWR(
+    isWin ? null : 'checkCorePermission',
+    checkCorePermission
   )
   const { data: portable } = useSWR('isPortable', isPortable)
   // undefined only while the first check runs
@@ -75,10 +90,72 @@ const CoreSection: React.FC = () => {
   )
   const goToSetting = useGoToSetting()
 
+  // the level mihomo actually uses, which may come from the profile
   const logLevel = logLevelInfo?.value ?? controledLogLevel
+  const alphaInstalled = !cores || cores.includes('mihomo-alpha')
+  // Picking the alpha core before it is downloaded only offers the download, the running core stays
+  const [pendingAlpha, setPendingAlpha] = useState(false)
+  const [downloading, setDownloading] = useState(false)
+  const [upgrading, setUpgrading] = useState(false)
   const [dialog, setDialog] = useState<'grant' | 'ungrant' | null>(null)
+  const [pendingMode, setPendingMode] = useState<'elevated' | 'service'>('elevated')
 
   const logDays = useDraft(maxLogDays, intIn(1, 365), (v) => patchAppConfig({ maxLogDays: v }))
+
+  const changeWithRestart = async (patch: Partial<AppConfig>): Promise<void> => {
+    try {
+      await patchAppConfig(patch)
+      await restartCore()
+      await mutateVersion()
+    } catch (e) {
+      toast.error(`${e}`)
+    }
+  }
+
+  const onCoreChange = (value: string): void => {
+    const pending = value === 'mihomo-alpha' && !alphaInstalled
+    setPendingAlpha(pending)
+    if (!pending && value !== core) changeWithRestart({ core: value as typeof core })
+  }
+
+  const onAlphaDownload = async (): Promise<void> => {
+    setDownloading(true)
+    try {
+      await downloadAlphaCore()
+      // Installers authorize the bundled cores, a downloaded one has to ask on its own. The service
+      // runs any core with its own rights.
+      if (!isWin && corePermissionMode !== 'service') {
+        // Declining only leaves the core unauthorized, which the permission dialog can fix later
+        await manualGrantCorePermition(['mihomo-alpha']).catch(() => {})
+      }
+      await mutateCores()
+      if (!isWin) await mutateRights()
+      setPendingAlpha(false)
+      await changeWithRestart({ core: 'mihomo-alpha' })
+    } catch (e) {
+      toast.error(`${e}`)
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  const onUpgrade = async (): Promise<void> => {
+    setUpgrading(true)
+    try {
+      await mihomoUpgrade()
+      setTimeout(() => {
+        mutateVersion()
+      }, 2000)
+    } catch (e) {
+      if (typeof e === 'string' && e.includes('already using latest version')) {
+        toast.success(t('settings.core.alreadyLatest'))
+      } else {
+        toast.error(`${e}`)
+      }
+    } finally {
+      setUpgrading(false)
+    }
+  }
 
   // The core moves to the service once it works; until then the service row offers to set it up
   const switchToService = async (): Promise<void> => {
@@ -101,14 +178,13 @@ const CoreSection: React.FC = () => {
   const onPermissionModeChange = async (mode: 'elevated' | 'service'): Promise<void> => {
     try {
       if (!isWin) {
-        if (mode === 'service') {
-          await switchToService()
-        } else {
-          await patchAppConfig({ corePermissionMode: mode })
-          await restartCore()
-        }
+        await patchAppConfig({ corePermissionMode: mode })
+        if (mode === 'service') await switchToService()
+        // Takes the core back from the service
+        else await restartCore()
         return
       }
+      setPendingMode(mode)
       if (mode === 'elevated') setDialog('grant')
       else if (await checkElevateTask()) setDialog('ungrant')
       else await switchToService()
@@ -121,33 +197,39 @@ const CoreSection: React.FC = () => {
     { key: 'cancel', text: t('common.cancel'), variant: 'ghost', onPress: () => {} },
     {
       key: 'confirm',
-      text: t('settings.core.ungrantNoRestart'),
+      text: isWin ? t('settings.core.ungrantNoRestart') : t('settings.core.ungrantConfirm'),
       variant: 'destructive',
       onPress: async () => {
         try {
-          await deleteElevateTask()
-          await mutateTask()
+          if (isWin) await deleteElevateTask()
+          else await revokeCorePermission()
+          await (isWin ? mutateTask() : mutateRights())
           await switchToService()
         } catch (e) {
           toast.error(`${e}`)
         }
       }
     },
-    {
-      key: 'cancel-and-restart',
-      text: t('settings.core.ungrantAndRestart'),
-      variant: 'destructive',
-      onPress: async () => {
-        try {
-          await deleteElevateTask()
-          await patchAppConfig({ corePermissionMode: 'service' })
-          if (await checkAutoRun()) await enableAutoRun()
-          await relaunchApp()
-        } catch (e) {
-          toast.error(`${e}`)
-        }
-      }
-    }
+    ...(isWin
+      ? [
+          {
+            key: 'cancel-and-restart',
+            text: t('settings.core.ungrantAndRestart'),
+            variant: 'destructive' as const,
+            onPress: async (): Promise<void> => {
+              try {
+                await deleteElevateTask()
+                await patchAppConfig({ corePermissionMode: pendingMode })
+                // Autorun moves from the elevated task to the Run key
+                if (await checkAutoRun()) await enableAutoRun()
+                await relaunchApp()
+              } catch (e) {
+                toast.error(`${e}`)
+              }
+            }
+          }
+        ]
+      : [])
   ]
 
   const logLevelLabel = (level?: LogLevel): string =>
@@ -158,14 +240,60 @@ const CoreSection: React.FC = () => {
       <Group title={t('settings.core.build')}>
         <Row
           id="core"
-          label="meow-rs"
-          description={t('settings.core.bundled')}
+          label={t('settings.core.core')}
+          description={
+            pendingAlpha
+              ? t('settings.core.alphaPending')
+              : version?.version &&
+                t('settings.core.version', { version: version.version.replace(/^v/, '') })
+          }
           control={
-            <span className="select-text text-sm tabular-nums">
-              {t('settings.core.version', {
-                version: version?.version?.replace(/^v/, '') || meow.version
-              })}
-            </span>
+            <>
+              {pendingAlpha && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={downloading}
+                  aria-busy={downloading}
+                  onClick={onAlphaDownload}
+                >
+                  {downloading ? <Spinner /> : <Download />}
+                  {t('settings.core.download')}
+                </Button>
+              )}
+              <Select value={pendingAlpha ? 'mihomo-alpha' : core} onValueChange={onCoreChange}>
+                <SelectTrigger size="sm" className="w-44" aria-label={t('settings.core.core')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="mihomo">{t('settings.core.stable')}</SelectItem>
+                  <SelectItem value="mihomo-alpha">
+                    {t('settings.core.alpha')}
+                    {!alphaInstalled && (
+                      <span className="text-muted-foreground">
+                        · {t('settings.core.notDownloaded')}
+                      </span>
+                    )}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </>
+          }
+        />
+        <Row
+          id="core-update"
+          label={t('settings.core.update')}
+          control={
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={upgrading || pendingAlpha}
+              aria-busy={upgrading}
+              onClick={onUpgrade}
+            >
+              {upgrading ? <Spinner /> : <CloudDownload />}
+              {t('settings.core.check')}
+            </Button>
           }
         />
       </Group>
@@ -174,9 +302,6 @@ const CoreSection: React.FC = () => {
         <Row
           id="perm-mode"
           label={t('settings.core.howToRun')}
-          description={
-            !isWin && corePermissionMode !== 'service' && t('settings.core.serviceRequired')
-          }
           control={
             <Segmented
               ariaLabel={t('settings.core.howToRun')}
@@ -185,7 +310,7 @@ const CoreSection: React.FC = () => {
               options={[
                 {
                   value: 'elevated',
-                  label: isWin ? t('settings.core.taskScheduler') : t('settings.core.standard')
+                  label: isWin ? t('settings.core.taskScheduler') : t('settings.core.elevated')
                 },
                 {
                   value: 'service',
@@ -205,7 +330,16 @@ const CoreSection: React.FC = () => {
           />
         ) : isWin ? (
           <TaskRow created={taskCreated} onChange={mutateTask} />
-        ) : null}
+        ) : (
+          <RightsRows
+            rights={coreRights}
+            builds={
+              cores && (cores.includes('mihomo-alpha') ? ['mihomo', 'mihomo-alpha'] : ['mihomo'])
+            }
+            current={core}
+            onChange={mutateRights}
+          />
+        )}
       </Group>
 
       <Group title={t('settings.core.logs')}>
@@ -299,7 +433,7 @@ const CoreSection: React.FC = () => {
               text: t('settings.core.grantConfirm'),
               onPress: async () => {
                 await patchAppConfig({
-                  corePermissionMode: 'elevated',
+                  corePermissionMode: pendingMode,
                   // Asking for the task schedule again overrides an earlier refusal to elevate
                   elevationDeclined: false
                 })

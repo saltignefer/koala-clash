@@ -1,11 +1,13 @@
 import axios, { AxiosInstance } from 'axios'
+import { getAppConfig } from '../config/app'
 import { getControledMihomoConfig } from '../config/mihomoStore'
+import { getProfileConfig } from '../config/profileStore'
 import { customTrayWindow, mainWindow, tray } from '../windowState'
 import WebSocket from 'ws'
 import { calcTraffic } from '../utils/calc'
 import { generateProfile } from './factory'
 import { getRuntimeConfig } from './runtimeConfig'
-import { mihomoIpcPath } from '../utils/dirs'
+import { mihomoIpcPath, mihomoWorkConfigPath } from '../utils/dirs'
 import { createServiceWebSocket, createSignedServiceAxios } from '../service/api'
 import { safeSend } from '../utils/safeSend'
 import { debounce } from '../utils/debounce'
@@ -19,15 +21,6 @@ let axiosIns: AxiosInstance = null!
 // Whether the running core was started by the service, which proxies its controller
 let viaService = false
 let axiosViaService = false
-let controllerSecret = ''
-
-export function setControllerSecret(secret: string): void {
-  controllerSecret = secret
-}
-
-function controllerHeaders(): Record<string, string> {
-  return controllerSecret ? { Authorization: 'Bearer ' + controllerSecret } : {}
-}
 
 // Set by whoever starts the core, as a core started by the service is reachable only through it
 export function setControllerViaService(value: boolean): void {
@@ -36,8 +29,8 @@ export function setControllerViaService(value: boolean): void {
 
 function controllerWs(pathWithQuery: string): WebSocket {
   return viaService
-    ? createServiceWebSocket(`/core/controller${pathWithQuery}`, controllerHeaders())
-    : new WebSocket(`ws+unix:${mihomoIpcPath()}:${pathWithQuery}`, { headers: controllerHeaders() })
+    ? createServiceWebSocket(`/core/controller${pathWithQuery}`)
+    : new WebSocket(`ws+unix:${mihomoIpcPath()}:${pathWithQuery}`)
 }
 let mihomoTrafficWs: WebSocket | null = null
 let trafficRetry = 10
@@ -90,10 +83,6 @@ export const getAxios = async (force: boolean = false): Promise<AxiosInstance> =
         maxRedirects: 0
       })
 
-  axiosIns.interceptors.request.use((request) => {
-    request.headers.set(controllerHeaders())
-    return request
-  })
   axiosIns.interceptors.response.use(
     (response) => {
       return response.data
@@ -342,6 +331,22 @@ export const mihomoGroupDelay = async (
   })
 }
 
+export const mihomoUpgrade = async (): Promise<void> => {
+  if (process.platform === 'win32') await patchMihomoConfig({ 'log-level': 'info' })
+  const instance = await getAxios()
+  return await instance.post('/upgrade')
+}
+
+export const mihomoUpgradeGeo = async (): Promise<void> => {
+  const instance = await getAxios()
+  return await instance.post('/upgrade/geo')
+}
+
+export const mihomoUpgradeUI = async (): Promise<void> => {
+  const instance = await getAxios()
+  return await instance.post('/upgrade/ui')
+}
+
 // Error bodies returned by the controller, as opposed to transport failures
 const isControllerError = (e: unknown): e is { message: string } =>
   typeof e === 'object' &&
@@ -354,10 +359,18 @@ const isControllerError = (e: unknown): e is { message: string } =>
 export const isConfigRejection = (e: unknown): boolean =>
   (e instanceof CoreError && e.reason === 'config-invalid') || isControllerError(e)
 
-export const reloadGeneratedProfile = async (configPath: string, logLevel: LogLevel): Promise<void> => {
+export const mihomoHotReloadConfig = async (): Promise<void> => {
+  const { logLevel } = await generateProfile().catch((e) => {
+    const error = new CoreError('config-invalid', e)
+    reportCoreError(error)
+    throw error
+  })
+  const { current } = await getProfileConfig()
+  const { diffWorkDir = false } = await getAppConfig()
+  const configPath = diffWorkDir ? mihomoWorkConfigPath(current) : mihomoWorkConfigPath('work')
   const instance = await getAxios()
   try {
-    await instance.put('/configs', { path: configPath })
+    await instance.put('/configs?force=true', { path: configPath })
   } catch (e) {
     // The controller answers with the parse error and keeps serving the previous config
     if (isControllerError(e)) {

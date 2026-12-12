@@ -1,4 +1,4 @@
-import { mihomoHotReloadConfig } from '../core/manager'
+import { mihomoHotReloadConfig } from '../core/mihomoApi'
 import { app, globalShortcut, ipcMain, Notification } from 'electron'
 import { t } from '../utils/i18n'
 import { mainWindow, setNotQuitDialog } from '../windowState'

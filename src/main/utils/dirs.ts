@@ -1,7 +1,9 @@
 import { is } from '@electron-toolkit/utils'
-import { existsSync, mkdirSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync } from 'fs'
 import { app } from 'electron'
 import path from 'path'
+import { getAppConfigSync } from '../config/app'
+import { t } from './i18n'
 import { dataDir } from './appPaths'
 
 export { appConfigPath, dataDir, exeDir, exePath, isPortable } from './appPaths'
@@ -36,16 +38,24 @@ export function themesDir(): string {
   return path.join(dataDir(), 'themes')
 }
 
-let controllerOwner = process.pid
-
-export function setControllerOwner(owner: number): void {
-  controllerOwner = owner
+// Match the set-user-ID and set-group-ID flags previously read from ls -l.
+export function hasCorePermission(mode: number): boolean {
+  return (mode & 0o6000) !== 0
 }
 
 export function mihomoIpcPath(): string {
-  return process.platform === 'win32'
-    ? '\\\\.\\pipe\\Koala-Clash\\meow'
-    : `/tmp/koala-meow-${controllerOwner}.sock`
+  if (process.platform === 'win32') {
+    return '\\\\.\\pipe\\Koala-Clash\\mihomo'
+  }
+  const { core = 'mihomo' } = getAppConfigSync()
+  try {
+    if (hasCorePermission(lstatSync(mihomoCorePath(core)).mode)) {
+      return '/tmp/koala-clash-mihomo-api.sock'
+    }
+  } catch {
+    // The selected core may not be installed yet.
+  }
+  return '/tmp/koala-clash-mihomo-api-noperm.sock'
 }
 
 // The names the service is known by, from brand/brand.go in coolcoala/sparkle-service. They must
@@ -69,8 +79,26 @@ export function mihomoCoreDir(): string {
   return path.join(resourcesDir(), 'sidecar')
 }
 
-export function mihomoCorePath(): string {
-  return path.join(mihomoCoreDir(), process.platform === 'win32' ? 'meow.exe' : 'meow')
+// Cores fetched at runtime, since the app's own resources are not writable without elevation
+export function downloadedCoreDir(): string {
+  return path.join(dataDir(), 'sidecar')
+}
+
+export function mihomoCorePath(core: string): string {
+  if (core === 'mihomo' || core === 'mihomo-alpha') {
+    const file = `${core}${process.platform === 'win32' ? '.exe' : ''}`
+    const bundledPath = path.join(mihomoCoreDir(), file)
+    // Builds ship the alpha core only on opt-in, otherwise the user downloads it
+    if (core === 'mihomo-alpha' && !existsSync(bundledPath)) {
+      return path.join(downloadedCoreDir(), file)
+    }
+    return bundledPath
+  }
+  throw new Error(t('error.corePathError'))
+}
+
+export function installedCores(): AppConfig['core'][] {
+  return (['mihomo', 'mihomo-alpha'] as const).filter((core) => existsSync(mihomoCorePath(core)))
 }
 
 export function servicePath(): string {

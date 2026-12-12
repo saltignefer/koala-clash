@@ -26,9 +26,11 @@ import {
   initService,
   installService,
   isUserCancelled,
+  manualGrantCorePermition,
   restartAsAdmin,
   restartCore,
   restartService,
+  revokeCorePermission,
   serviceStatus,
   startService,
   stopService,
@@ -43,6 +45,7 @@ import { Row } from '../ui'
  */
 
 export type ServiceStatus = Awaited<ReturnType<typeof serviceStatus>>
+type Build = 'mihomo' | 'mihomo-alpha'
 
 // The state as the row's second line: the icon carries the tone, the words carry the meaning
 function StateLine(props: { icon: React.ReactNode; children: React.ReactNode }): React.JSX.Element {
@@ -291,5 +294,104 @@ export function TaskRow(props: {
         )
       }
     />
+  )
+}
+
+/* ---------- macOS and Linux: rights given to each core build ---------- */
+
+function RightsRow(props: {
+  build: Build
+  label: string
+  granted: boolean | undefined
+  current: boolean
+  onChange: () => Promise<unknown>
+}): React.JSX.Element {
+  const { t } = useTranslation()
+  const { granted } = props
+  const [busy, setBusy] = useState(false)
+
+  const toggle = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      if (granted) {
+        await revokeCorePermission([props.build])
+        toast.success(t('settings.core.permissionRevoked'))
+      } else {
+        await manualGrantCorePermition([props.build])
+        toast.success(t('settings.core.permissionGranted'))
+      }
+      await props.onChange()
+      // the running core gets or loses the rights only when it starts again
+      if (props.current) await restartCore()
+    } catch (e) {
+      if (!isUserCancelled(e)) toast.error(`${e}`)
+      await props.onChange()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Row
+      id={props.current ? 'perm-status' : undefined}
+      label={props.label}
+      description={
+        granted === undefined ? (
+          <Checking />
+        ) : granted ? (
+          <StateLine icon={<CircleCheck className="text-success" />}>
+            {t('settings.core.permissionOn')}
+          </StateLine>
+        ) : (
+          <StateLine icon={<CircleAlert className="text-warning" />}>
+            {t('settings.core.permissionOff')}
+          </StateLine>
+        )
+      }
+      control={
+        granted !== undefined && (
+          <Button
+            size="sm"
+            variant={granted ? 'outline' : 'default'}
+            disabled={busy}
+            aria-busy={busy}
+            onClick={toggle}
+          >
+            {busy && <Spinner />}
+            {granted ? t('settings.core.revoke') : t('settings.core.grant')}
+          </Button>
+        )
+      }
+    />
+  )
+}
+
+export function RightsRows(props: {
+  // undefined until the first check returns
+  rights: Record<Build, boolean> | undefined
+  // the downloaded builds, undefined until known
+  builds: Build[] | undefined
+  current: string
+  onChange: () => Promise<unknown>
+}): React.JSX.Element {
+  const { t } = useTranslation()
+  const known = props.rights !== undefined && props.builds !== undefined
+  // one build needs no name; with the alpha downloaded, each build gets its own row
+  const builds = props.builds ?? ['mihomo']
+  return (
+    <>
+      {builds.map((build) => (
+        <RightsRow
+          key={build}
+          build={build}
+          label={
+            builds.length > 1 ? t(`settings.core.rightsOf.${build}`) : t('settings.core.permission')
+          }
+          granted={known ? props.rights?.[build] : undefined}
+          current={build === props.current}
+          onChange={props.onChange}
+        />
+      ))}
+    </>
   )
 }

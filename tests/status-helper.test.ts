@@ -11,13 +11,15 @@ vi.mock('electron', () => ({ app }))
 
 describe('native menu eligibility', () => {
   const manual = { items: [] }
+  const service: AppConfig = { ...defaultConfig, corePermissionMode: 'service' }
   const subscription: ProfileItem = { id: 's', type: 'remote', name: 'Subscriptions', interval: 30 }
 
   it('allows manual profiles, local files and disabled subscription timers', () => {
-    expect(canUseStatus(defaultConfig, manual)).toBe(true)
+    expect(canUseStatus(defaultConfig, manual)).toBe(false)
+    expect(canUseStatus(service, manual)).toBe(true)
     expect(
       canUseStatus(
-        { ...defaultConfig, showWindowShortcut: '' },
+        { ...service, showWindowShortcut: '' },
         {
           items: [
             { ...subscription, type: 'local' },
@@ -30,10 +32,8 @@ describe('native menu eligibility', () => {
   })
 
   it('keeps Electron for a subscription timer, including a non-selected profile', () => {
-    expect(canUseStatus(defaultConfig, { current: 'other', items: [subscription] })).toBe(false)
-    expect(canUseStatus(defaultConfig, { items: [{ ...subscription, autoUpdate: true }] })).toBe(
-      false
-    )
+    expect(canUseStatus(service, { current: 'other', items: [subscription] })).toBe(false)
+    expect(canUseStatus(service, { items: [{ ...subscription, autoUpdate: true }] })).toBe(false)
   })
 
   it.each([
@@ -48,7 +48,7 @@ describe('native menu eligibility', () => {
     { restartAppShortcut: 'X' },
     { quitWithoutCoreShortcut: 'X' }
   ])('keeps Electron for %o', (config) => {
-    expect(canUseStatus({ ...defaultConfig, ...config }, manual)).toBe(false)
+    expect(canUseStatus({ ...service, ...config }, manual)).toBe(false)
   })
 })
 
