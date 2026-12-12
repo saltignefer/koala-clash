@@ -1,4 +1,4 @@
-import React, { createContext, useContext, ReactNode } from 'react'
+import React, { createContext, use, ReactNode } from 'react'
 import { toast } from 'sonner'
 import useSWR from 'swr'
 import { getAppConfig, patchAppConfig as patch, onIpc } from '@renderer/utils/ipc'
@@ -31,14 +31,14 @@ export const AppConfigProvider: React.FC<{ children: ReactNode }> = ({ children 
   }, [mutateAppConfig])
 
   return (
-    <AppConfigContext.Provider value={{ appConfig, mutateAppConfig, patchAppConfig }}>
+    <AppConfigContext value={{ appConfig, mutateAppConfig, patchAppConfig }}>
       {children}
-    </AppConfigContext.Provider>
+    </AppConfigContext>
   )
 }
 
 export const useAppConfig = (): AppConfigContextType => {
-  const context = useContext(AppConfigContext)
+  const context = use(AppConfigContext)
   if (context === undefined) {
     throw new Error('useAppConfig must be used within an AppConfigProvider')
   }

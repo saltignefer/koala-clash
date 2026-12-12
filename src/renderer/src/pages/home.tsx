@@ -7,7 +7,7 @@ import { useGroups } from '@renderer/hooks/use-groups'
 import { setConnectionEnabled } from '@renderer/utils/connection'
 import { useMixedPort } from '@renderer/hooks/use-mixed-port'
 import { useTranslation } from 'react-i18next'
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useReducer, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
 import Power from '@renderer/assets/on_icon.svg'
@@ -47,24 +47,21 @@ const EXPIRY_WARNING_DAYS = 3
 let connectionStartTime: number | null = null
 
 const ConnectedTimer = memo(({ active }: { active: boolean }) => {
-  const [elapsed, setElapsed] = useState(0)
+  const [elapsed, setElapsed] = useState(() =>
+    active && connectionStartTime !== null ? Math.floor((Date.now() - connectionStartTime) / 1000) : 0
+  )
 
   useEffect(() => {
     if (!active) {
       connectionStartTime = null
-      setElapsed(0)
       return undefined
     }
 
-    if (connectionStartTime === null) {
-      connectionStartTime = Date.now()
-    }
-
-    const updateElapsed = (): void => {
-      setElapsed(Math.floor((Date.now() - connectionStartTime!) / 1000))
-    }
-    updateElapsed()
-    const interval = setInterval(updateElapsed, 1000)
+    const start = connectionStartTime ?? Date.now()
+    connectionStartTime = start
+    const interval = setInterval(() => {
+      setElapsed(Math.floor((Date.now() - start) / 1000))
+    }, 1000)
     return () => clearInterval(interval)
   }, [active])
 
@@ -197,21 +194,17 @@ const Home: React.FC = () => {
     expireTimestamp > 0 ? dayjs.unix(expireTimestamp).format('L') : t('pages.home.never')
 
   // Re-evaluate the countdown while the window stays open so the notice appears on time
-  const [expiryTick, setExpiryTick] = useState(0)
+  const [, refreshExpiry] = useReducer((tick: number) => tick + 1, 0)
   useEffect(() => {
     if (expireTimestamp <= 0) return undefined
-    const interval = setInterval(() => setExpiryTick((n) => n + 1), 60_000)
+    const interval = setInterval(refreshExpiry, 60_000)
     return () => clearInterval(interval)
   }, [expireTimestamp])
 
-  const { daysRemaining, isExpired } = useMemo(() => {
-    if (expireTimestamp <= 0) return { daysRemaining: 0, isExpired: false }
-    const expiresAt = dayjs.unix(expireTimestamp)
-    return {
-      daysRemaining: Math.max(0, expiresAt.diff(dayjs(), 'day')),
-      isExpired: expiresAt.isBefore(dayjs())
-    }
-  }, [expireTimestamp, expiryTick])
+  const expiresAt = expireTimestamp > 0 ? dayjs.unix(expireTimestamp) : null
+  const now = dayjs()
+  const daysRemaining = expiresAt ? Math.max(0, expiresAt.diff(now, 'day')) : 0
+  const isExpired = expiresAt?.isBefore(now) ?? false
 
   const showExpiryNotice = expireTimestamp > 0 && daysRemaining <= EXPIRY_WARNING_DAYS
   const renewAction =
@@ -454,7 +447,7 @@ const Home: React.FC = () => {
                   showConnectedTimer ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1'
                 }`}
               >
-                <ConnectedTimer active={isSelected} />
+                <ConnectedTimer key={isSelected ? 'connected' : 'idle'} active={isSelected} />
               </div>
             </div>
             <div
