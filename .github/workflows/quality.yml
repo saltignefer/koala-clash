@@ -13,20 +13,21 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
       # Tests use a fixture main process. No proxy core or installation scripts are needed.
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm exec install-electron
-      - run: pnpm typecheck
-      - run: pnpm test
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run install-electron
+      - run: bun run typecheck
+      - run: bun run test
       - if: runner.os == 'Linux'
-        run: pnpm lint:check && pnpm check:unused && pnpm check:cycles
-      - run: pnpm build:app
+        run: bun run lint:check && bun run check:unused && bun run check:cycles
+      - run: bun run build:app
       - if: runner.os == 'Linux'
-        run: xvfb-run -a pnpm test:electron
+        run: xvfb-run -a bun run test:electron
       - if: runner.os != 'Linux'
-        run: pnpm test:electron
+        run: bun run test:electron

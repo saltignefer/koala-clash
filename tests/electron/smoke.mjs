@@ -51,6 +51,11 @@ try {
   await page.getByText('Writer', { exact: true }).click()
   await page.getByText('Writer.example', { exact: true }).waitFor()
   await page.screenshot({ path: join(output, 'connections.png') })
+  await page.getByText('Writer.example', { exact: true }).click()
+  const details = page.getByRole('dialog')
+  await details.getByText('Writer.example', { exact: false }).first().waitFor()
+  await details.getByRole('button', { name: 'Close', exact: true }).click()
+  await details.waitFor({ state: 'hidden' })
   await page.getByTitle('Close all connections').click()
   // Wait for the IPC handler, which can run later than the click on a slow runner.
   const closed = await app.evaluate(async () => {
@@ -60,6 +65,21 @@ try {
     return globalThis.closedIds
   })
   assert.deepEqual(closed, ['Writer'])
+  const profiles = page.getByRole('button', { name: 'Profiles', exact: true })
+  await profiles.dblclick()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText('Current runtime configuration').waitFor()
+  await dialog
+    .locator('.monaco-editor .view-lines')
+    .getByText('rule', { exact: true })
+    .first()
+    .waitFor()
+  await dialog.getByRole('switch').first().click()
+  await dialog.locator('.monaco-diff-editor').waitFor()
+  await dialog.getByText('direct', { exact: true }).first().waitFor()
+  await page.screenshot({ path: join(output, 'editor.png') })
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
   assert.deepEqual(errors, [])
   if (profile) {
     const commits = await page.evaluate(() =>
