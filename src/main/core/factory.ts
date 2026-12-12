@@ -1,10 +1,8 @@
-import {
-  getControledMihomoConfig,
-  getProfileConfig,
-  getProfile,
-  getProfileStr,
-  getAppConfig
-} from '../config'
+import { getAppConfig } from '../config/app'
+import { getControledMihomoConfig } from '../config/mihomoStore'
+import { getProfile, getProfileStr, getProfileConfig } from '../config/profileStore'
+import { PORT_KEYS, resolvePorts } from '../config/ports'
+import { triggerSysProxy } from '../sys/sysproxy'
 import { mihomoProfileWorkDir, mihomoWorkConfigPath, rulePath } from '../utils/dirs'
 import { parseYaml, stringifyYaml } from '../utils/yaml'
 import { mkdir, readFile, writeFile } from 'fs/promises'
@@ -20,19 +18,13 @@ import { existsSync } from 'fs'
 import { ruleProblem, ruleScopeOf } from '../../shared/rule-check'
 import { publishRuntimeConfig } from './runtimeConfig'
 
+export { PORT_KEYS, getMixedPort, getEffectivePorts } from '../config/ports'
+
 let lastMixedPort: number | undefined
 
 const LOG_LEVELS: readonly LogLevel[] = ['silent', 'error', 'warning', 'info', 'debug']
 
 const STDOUT_PARSEABLE_LOG_LEVELS: readonly LogLevel[] = ['info', 'debug']
-
-export const PORT_KEYS: readonly MihomoPortKey[] = [
-  'port',
-  'socks-port',
-  'redir-port',
-  'tproxy-port',
-  'mixed-port'
-]
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -40,42 +32,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function isLogLevel(value: unknown): value is LogLevel {
   return LOG_LEVELS.includes(value as LogLevel)
-}
-
-function isPort(value: unknown): value is number {
-  return Number.isInteger(value) && (value as number) > 0 && (value as number) <= 65535
-}
-
-// A port declared by the profile wins, unless the user has set that port in the app settings
-function resolvePorts(
-  profile: Partial<MihomoConfig>,
-  controledMihomoConfig: Partial<MihomoConfig>,
-  customPorts: MihomoPortKey[]
-): Record<MihomoPortKey, MihomoPortInfo> {
-  const ports = {} as Record<MihomoPortKey, MihomoPortInfo>
-  for (const key of PORT_KEYS) {
-    const declared = profile[key]
-    const profileValue = isPort(declared) ? declared : undefined
-    const fromProfile = profileValue !== undefined && !customPorts.includes(key)
-    ports[key] = {
-      value: fromProfile
-        ? profileValue
-        : (controledMihomoConfig[key] ?? defaultControledMihomoConfig[key] ?? 0),
-      profileValue,
-      fromProfile
-    }
-  }
-  return ports
-}
-
-export async function getEffectivePorts(): Promise<Record<MihomoPortKey, MihomoPortInfo>> {
-  const { current } = await getProfileConfig()
-  const { customPorts = [] } = await getAppConfig()
-  return resolvePorts(await getProfile(current), await getControledMihomoConfig(), customPorts)
-}
-
-export async function getMixedPort(): Promise<number> {
-  return (await getEffectivePorts())['mixed-port'].value
 }
 
 // Like the ports, a log level declared by the profile wins unless the user has set one in the app settings
@@ -362,7 +318,6 @@ async function buildProfile(): Promise<{ logLevel: LogLevel }> {
     proxyModeEnabled &&
     appConfig.sysProxy?.enable
   ) {
-    const { triggerSysProxy } = await import('../sys/sysproxy')
     await triggerSysProxy(true, appConfig.onlyActiveDevice ?? false).catch(() => {})
   }
   return { logLevel: logLevel.value }

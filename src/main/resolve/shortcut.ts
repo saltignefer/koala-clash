@@ -1,6 +1,7 @@
 import { app, globalShortcut, ipcMain, Notification } from 'electron'
 import { t } from '../utils/i18n'
-import { mainWindow, setNotQuitDialog, triggerMainWindow } from '..'
+import { mainWindow, setNotQuitDialog } from '../windowState'
+import { triggerMainWindow } from '../mainWindow'
 import {
   getAppConfig,
   getControledMihomoConfig,

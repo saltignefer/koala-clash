@@ -1,5 +1,5 @@
 module.exports = {
-  forbidden: [{ name: 'circular-imports', severity: 'warn', from: {}, to: { circular: true } }],
+  forbidden: [{ name: 'circular-imports', severity: 'error', from: {}, to: { circular: true } }],
   options: {
     tsConfig: { fileName: 'tsconfig.web.json' },
     includeOnly: '^src/',

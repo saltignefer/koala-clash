@@ -9,10 +9,13 @@ import {
 } from '../src/main/core/runtimeConfig'
 
 const { readSource, write } = vi.hoisted(() => ({ readSource: vi.fn(), write: vi.fn() }))
-vi.mock('../src/main/config', () => ({
+vi.mock('../src/main/config/profileStore', () => ({
   getProfileConfig: async () => ({ current: 'test' }),
-  getProfileStr: readSource,
-  getAppConfig: async () => ({}),
+  getProfileStr: readSource
+}))
+vi.mock('../src/main/config/app', () => ({ getAppConfig: async () => ({}) }))
+vi.mock('../src/main/sys/sysproxy', () => ({}))
+vi.mock('../src/main/config/mihomoStore', () => ({
   getControledMihomoConfig: async () => ({})
 }))
 vi.mock('../src/main/utils/dirs', () => ({

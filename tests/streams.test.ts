@@ -17,12 +17,16 @@ class FixtureSocket extends EventEmitter {
 
 const { connect, send } = vi.hoisted(() => ({ connect: vi.fn(), send: vi.fn() }))
 vi.mock('../src/main/service/api', () => ({ createServiceWebSocket: connect }))
-vi.mock('../src/main', () => ({ mainWindow: undefined }))
+vi.mock('../src/main/windowState', () => ({
+  mainWindow: null,
+  tray: null,
+  customTrayWindow: null,
+  showError: vi.fn()
+}))
 vi.mock('../src/main/utils/safeSend', () => ({ safeSend: send }))
-vi.mock('../src/main/resolve/tray', () => ({ tray: undefined, customTrayWindow: undefined }))
 vi.mock('../src/main/config/app', () => ({}))
-vi.mock('../src/main/config/profile', () => ({}))
-vi.mock('../src/main/config/controledMihomo', () => ({}))
+vi.mock('../src/main/config/profileStore', () => ({}))
+vi.mock('../src/main/config/mihomoStore', () => ({}))
 vi.mock('../src/main/core/factory', () => ({}))
 vi.mock('../src/main/utils/dirs', () => ({}))
 
@@ -46,7 +50,7 @@ it('closes connecting traffic sockets and ignores late messages and close events
   current.onmessage({ data: 'invalid' })
   expect(send).not.toHaveBeenCalled()
   current.onmessage({ data: '{"up":10,"down":20}' })
-  expect(send).toHaveBeenCalledWith(undefined, 'mihomoTraffic', { up: 10, down: 20 })
+  expect(send).toHaveBeenCalledWith(null, 'mihomoTraffic', { up: 10, down: 20 })
   stopMihomoTraffic()
   current.onclose()
   expect(current.close).toHaveBeenCalledOnce()
@@ -67,5 +71,5 @@ it('flushes the last log batch only once and never reconnects a superseded strea
   current.onclose()
   expect(connect).toHaveBeenCalledTimes(2)
   expect(send).toHaveBeenCalledOnce()
-  expect(send).toHaveBeenCalledWith(undefined, 'mihomoLogs', [{ payload: 'last' }])
+  expect(send).toHaveBeenCalledWith(null, 'mihomoLogs', [{ payload: 'last' }])
 })

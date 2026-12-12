@@ -17,7 +17,12 @@ vi.mock('child_process', () => ({
 vi.mock('electron', () => ({ net: { isOnline: () => true } }))
 vi.mock('fs', () => ({ existsSync }))
 vi.mock('fs/promises', () => ({ rm: async () => {}, writeFile: async () => {} }))
-vi.mock('../src/main', () => ({ mainWindow: undefined }))
+vi.mock('../src/main/windowState', () => ({
+  mainWindow: null,
+  tray: null,
+  customTrayWindow: null,
+  showError: vi.fn()
+}))
 vi.mock('../src/main/utils/dirs', () => ({
   dataDir: () => 'data',
   logPath: () => 'log',
@@ -28,11 +33,12 @@ vi.mock('../src/main/utils/dirs', () => ({
   mihomoTestDir: () => 'test'
 }))
 vi.mock('../src/main/utils/logs', () => ({ RotatingLog: class {} }))
-vi.mock('../src/main/config', () => ({
-  getAppConfig: async () => ({}),
-  getProfileConfig: async () => ({}),
+vi.mock('../src/main/config/app', () => ({ getAppConfig: async () => ({}) }))
+vi.mock('../src/main/config/profileStore', () => ({ getProfileConfig: async () => ({}) }))
+vi.mock('../src/main/config/controledMihomo', () => ({
   getControledMihomoConfig: async () => ({})
 }))
+vi.mock('../src/main/sys/dns', () => ({ recoverDNS: vi.fn(), setPublicDNS: vi.fn() }))
 vi.mock('../src/main/core/factory', () => ({ generateProfile: async () => ({ logLevel: 'info' }) }))
 vi.mock('../src/main/core/status', () => ({ setCoreStatus }))
 vi.mock('../src/main/core/mihomoApi', () => ({

@@ -21,8 +21,12 @@ const { get, reload, patchAppConfig } = vi.hoisted(() => ({
 let dir: string
 vi.mock('axios', () => ({ default: { get } }))
 vi.mock('electron', () => ({ ipcMain: { emit: vi.fn() } }))
-vi.mock('../src/main', () => ({ mainWindow: undefined }))
-vi.mock('../src/main/resolve/tray', () => ({ customTrayWindow: undefined }))
+vi.mock('../src/main/windowState', () => ({
+  mainWindow: null,
+  tray: null,
+  customTrayWindow: null,
+  showError: vi.fn()
+}))
 vi.mock('../src/main/utils/dirs', () => ({
   profileConfigPath: () => join(dir, 'profile.yaml'),
   profilePath: (id: string) => join(dir, id + '.yaml'),

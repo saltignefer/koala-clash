@@ -96,16 +96,14 @@ import { getEffectivePorts, getEffectiveLogLevel, getEffectiveGeo } from '../cor
 import { getInterfaces } from '../sys/interface'
 import { closeTrayIcon, setDockVisible, showTrayIcon, updateTrayIcon } from '../resolve/tray'
 import { registerShortcut } from '../resolve/shortcut'
+import { closeMainWindow, showMainWindow, triggerMainWindow } from '../mainWindow'
 import {
-  closeMainWindow,
   mainWindow,
   needsFirstRunAdmin,
   setNeedsFirstRunAdmin,
   setNotQuitDialog,
-  showError,
-  showMainWindow,
-  triggerMainWindow
-} from '..'
+  showError
+} from '../windowState'
 import { applyTheme } from '../resolve/theme'
 import { declineElevation, ELEVATION_DECLINED_ARG } from './elevation'
 import { safeSend } from './safeSend'

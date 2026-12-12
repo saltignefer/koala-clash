@@ -4,7 +4,6 @@ import {
   mihomoTestDir,
   mihomoWorkDir,
   profileBasePath,
-  profileConfigPath,
   profilePatchPath,
   profilePath,
   rulePath
@@ -18,12 +17,12 @@ import { CoreError, getCoreState } from '../core/status'
 import { getAppConfig, patchAppConfig } from './app'
 import { getControledMihomoConfig, patchControledMihomoConfig } from './controledMihomo'
 import { ipcMain } from 'electron'
-import { mainWindow } from '..'
+import { mainWindow } from '../windowState'
 import { existsSync } from 'fs'
 import axios, { AxiosResponse } from 'axios'
 import https from 'https'
 import { parseYaml, stringifyYaml } from '../utils/yaml'
-import { defaultProfile } from '../utils/template'
+import { getProfileConfig, getProfileStr, saveProfileConfig } from './profileStore'
 import { dirname, join } from 'path'
 import { deepMerge } from '../utils/merge'
 import { getUserAgent } from '../utils/userAgent'
@@ -39,7 +38,7 @@ import {
   type PatchOp
 } from '../utils/profilePatch'
 
-let profileConfig: ProfileConfig // profile.yaml
+export { getProfile, getProfileConfig, getProfileStr } from './profileStore'
 
 // Profile operations change the shared config across several awaits, so they run one at a time
 let profileQueue: Promise<unknown> = Promise.resolve()
@@ -50,22 +49,8 @@ function withProfileLock<T>(task: () => Promise<T>): Promise<T> {
   return run
 }
 
-export async function getProfileConfig(force = false): Promise<ProfileConfig> {
-  if (force || !profileConfig) {
-    const data = await readFile(profileConfigPath(), 'utf-8')
-    profileConfig = parseYaml(data) || { items: [] }
-  }
-  if (typeof profileConfig !== 'object') profileConfig = { items: [] }
-  return profileConfig
-}
-
 export async function setProfileConfig(config: ProfileConfig): Promise<void> {
   await withProfileLock(() => saveProfileConfig(config))
-}
-
-async function saveProfileConfig(config: ProfileConfig): Promise<void> {
-  profileConfig = config
-  await writeFile(profileConfigPath(), stringifyYaml(config), 'utf-8')
 }
 
 export async function getProfileItem(id: string | undefined): Promise<ProfileItem | undefined> {
@@ -576,21 +561,8 @@ function verifyProfileStr(data: string): void {
   }
 }
 
-export async function getProfileStr(id: string | undefined): Promise<string> {
-  if (existsSync(profilePath(id || 'default'))) {
-    return await readFile(profilePath(id || 'default'), 'utf-8')
-  } else {
-    return stringifyYaml(defaultProfile)
-  }
-}
-
 export async function getProfileParseStr(id: string | undefined): Promise<string> {
-  let data: string
-  if (existsSync(profilePath(id || 'default'))) {
-    data = await readFile(profilePath(id || 'default'), 'utf-8')
-  } else {
-    data = stringifyYaml(defaultProfile)
-  }
+  const data = await getProfileStr(id)
   const profile = deepMerge(parseYaml<object>(data), {})
   return stringifyYaml(profile)
 }
@@ -732,13 +704,6 @@ async function writeProfileStr(id: string, content: string): Promise<void> {
     }
     await restartCoreUntilUp()
   }
-}
-
-export async function getProfile(id: string | undefined): Promise<MihomoConfig> {
-  const profile = await getProfileStr(id)
-  let result = parseYaml<MihomoConfig>(profile)
-  if (typeof result !== 'object') result = {} as MihomoConfig
-  return result
 }
 
 // attachment;filename=xxx.yaml; filename*=UTF-8''%xx%xx%xx
